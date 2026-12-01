@@ -64,7 +64,7 @@ export const TeamLogo: React.FC<TeamLogoProps> = ({
     if (words.length === 2) {
       return (words[0][0] + words[1][0]).toUpperCase();
     }
-    // 3 or more words (e.g. Ursuline College Chatham -> UCC, St Anne Catholic -> SAC)
+    // 3 or more words (e.g. Northview High School -> NHS, St. Anne Catholic -> SAC)
     return (words[0][0] + words[1][0] + words[2][0]).toUpperCase();
   };
 

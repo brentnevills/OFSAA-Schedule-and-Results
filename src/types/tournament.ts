@@ -1,18 +1,125 @@
-export type PoolId = 'A' | 'B' | 'C' | 'D';
+export type PoolId = string;
 
-export type TournamentFormat = '20-team' | '16-team';
+export type TournamentFormatMode =
+  | 'pool_then_bracket'
+  | 'pool_repool_bracket'
+  | 'power_pools_bracket'
+  | 'pool_placement'
+  | 'bracket_only'
+  | 'double_elimination'
+  | 'pool_only'
+  | 'round_robin_double'
+  | 'custom';
+
+export type TournamentFormat =
+  | TournamentFormatMode
+  | '20-team'
+  | '16-team';
+
+export interface TournamentTheme {
+  presetId?: string;
+  primary: string;      // Main header/surface color e.g. #0b2341
+  primaryDark: string;  // Darker hover/border shade e.g. #07172b
+  accent: string;       // Highlight/button/border accent e.g. #38bdf8
+  accentSoft?: string;  // Tinted background e.g. #f0f9ff
+}
+
+export interface DayConfig {
+  day: number;
+  label: string;       // e.g. "Day 1 - Thursday"
+  shortLabel: string;  // e.g. "Thu (D1)"
+}
+
+export interface RepoolSourceSlot {
+  poolId: string;
+  rank: number;
+}
+
+export interface RepoolDefinition {
+  id: string;                 // e.g. "R-E", "R-F", "CHAMP-POOL"
+  name: string;               // e.g. "Championship Re-Pool E"
+  tier: 'championship' | 'consolation';
+  sourceSlots: RepoolSourceSlot[];
+}
+
+export interface TournamentStructureConfig {
+  formatMode: TournamentFormatMode;
+  teamCount: number;
+  poolCount: number;
+  poolAdvanceChampCount: number;
+  includeConsolationBracket: boolean;
+  poolAdvanceConsolCount: number;
+  repoolChampPoolCount?: number;
+  repoolConsolPoolCount?: number;
+  includeBronzeMatch: boolean;
+  poolBestOf: 3 | 5;
+  playoffBestOf: 3 | 5;
+  defaultStartTime: string;
+  slotMinutes: number;
+  poolPlayDays: number;
+  repools?: RepoolDefinition[];
+}
+
+export type PointsSystem =
+  | 'match_wins'
+  | 'win_pct'
+  | 'fivb_3210'
+  | 'standard_210'
+  | 'set_bonus_pts';
+
+export type TiebreakCriterionKey =
+  | 'h2h_matches'
+  | 'h2h_set_ratio'
+  | 'h2h_set_diff'
+  | 'overall_set_ratio'
+  | 'overall_sets_pct'
+  | 'overall_set_diff'
+  | 'h2h_point_ratio'
+  | 'h2h_points_pct'
+  | 'h2h_point_diff'
+  | 'overall_point_ratio'
+  | 'overall_points_pct'
+  | 'overall_point_diff'
+  | 'most_sets_won'
+  | 'fewest_sets_lost'
+  | 'most_points_for'
+  | 'fewest_points_against'
+  | 'coin_toss'
+  | 'seed';
+
+export interface TiebreakConfig {
+  pointsSystem: PointsSystem;
+  criteriaOrder: TiebreakCriterionKey[];
+  allowPartialResolution: boolean;
+  playoffSetAdvisory: boolean;
+}
+
+export interface RuleSection {
+  id: string;
+  heading: string;
+  body: string;
+}
+
+export interface TournamentRulesConfig {
+  title: string;
+  subtitle: string;
+  noticeBanner: string;
+  sections: RuleSection[];
+  externalDocUrl?: string;
+  externalDocLabel?: string;
+}
 
 export interface Team {
-  id: string; // e.g., "A1", "B2", etc.
-  seed: number; // 1 to 20
-  pool: PoolId;
-  poolSlot: string; // "A1", "A2", "A3", "A4", "A5"
-  name: string; // School / Team display name
-  schoolName: string;
+  id: string; // e.g., "A1", "T1", etc.
+  seed: number; // 1 to N
+  pool: PoolId; // Pool letter or 'NONE' for bracket-only
+  poolSlot: string; // "A1", "#1", etc.
+  name: string; // Team display name
+  schoolName: string; // Program / School / Club name
   teamNickname?: string;
-  association: string; // e.g., SWOSSAA, CWOSSA, TDCAA
-  logoUrl?: string; // Image URL, data URI, or preset key
-  accentColor?: string; // Hex color for badge/jersey
+  association: string; // Region / Conference / League
+  logoUrl?: string;
+  accentColor?: string;
   isQualified: boolean;
 }
 
@@ -24,7 +131,9 @@ export interface SetScore {
 
 export type MatchStage =
   | 'pool'
+  | 'repool'
   | 'tiebreaker_playoff'
+  | 'bracket'
   | 'consolation_qf'
   | 'championship_qf'
   | 'consolation_sf'
@@ -35,20 +144,38 @@ export type MatchStage =
 
 export type MatchStatus = 'scheduled' | 'in_progress' | 'final';
 
+export interface MatchSourceSpec {
+  type: 'pool_rank' | 'repool_rank' | 'match_winner' | 'match_loser' | 'seed' | 'bye';
+  poolId?: string;
+  rank?: number;
+  matchId?: string;
+  seed?: number;
+}
+
 export interface Match {
   id: string;
   stage: MatchStage;
   pool?: PoolId;
   matchNumber?: number | string;
-  name?: string; // e.g., "Championship Quarterfinal 1"
-  day: 1 | 2 | 3;
-  dayLabel: string; // "Day 1 - Thursday", "Day 2 - Friday", "Day 3 - Saturday"
-  time: string; // e.g. "9:00 AM"
-  court: string; // "St. Anne", "St. Joe's", "CCH", "Assumption"
+  name?: string;
+  day: number;
+  dayLabel: string;
+  time: string;
+  court: string;
   team1Id: string;
   team2Id: string;
-  team1Placeholder?: string; // e.g., "1st Pool A"
-  team2Placeholder?: string; // e.g., "2nd Pool B"
+  team1Placeholder?: string;
+  team2Placeholder?: string;
+  sourceTeam1?: MatchSourceSpec;
+  sourceTeam2?: MatchSourceSpec;
+  bracketSide?: 'championship' | 'consolation';
+  roundIndex?: number; // 1..N within bracket side
+  roundName?: string;  // e.g., "Quarterfinals", "Semifinals", "Gold Medal Final"
+  bracketSlot?: number;
+  nextWinnerMatchId?: string;
+  nextWinnerSlot?: 1 | 2;
+  nextLoserMatchId?: string;
+  nextLoserSlot?: 1 | 2;
   status: MatchStatus;
   bestOf: 3 | 5;
   sets: SetScore[];
@@ -67,15 +194,21 @@ export interface TiebreakMathData {
   h2hSetsWon?: number;
   h2hSetsLost?: number;
   h2hSetRatio?: number;
+  h2hSetDiff?: number;
   overallSetsWon?: number;
   overallSetsLost?: number;
   overallSetRatio?: number;
+  overallSetDiff?: number;
   h2hPointsFor?: number;
   h2hPointsAgainst?: number;
   h2hPointRatio?: number;
+  h2hPointDiff?: number;
   overallPointsFor?: number;
   overallPointsAgainst?: number;
   overallPointRatio?: number;
+  overallPointDiff?: number;
+  leaguePoints?: number;
+  winPct?: number;
   decidingCriterion?: string;
   decidingStatLabel?: string;
   explanation?: string;
@@ -116,23 +249,35 @@ export interface PoolTiebreakerReport {
   reports: PoolTiebreakerGroupReport[];
 }
 
+export type AdvancementStatus =
+  | 'championship_qf'
+  | 'consolation_qf'
+  | 'champ_repool'
+  | 'consol_repool'
+  | 'eliminated'
+  | 'pending';
+
 export interface TeamStanding {
   teamId: string;
   team: Team;
   matchesPlayed: number;
   matchesWon: number;
   matchesLost: number;
+  winPct: number;
+  leaguePoints: number;
   setsWon: number;
   setsLost: number;
-  setRatio: number; // setsWon / setsLost
+  setDiff: number;
+  setRatio: number;
   pointsFor: number;
   pointsAgainst: number;
-  pointRatio: number; // pointsFor / pointsAgainst
+  pointDiff: number;
+  pointRatio: number;
   rank: number;
   tiebreakerReason?: string;
   isTied?: boolean;
   tiebreakMath?: TiebreakMathData;
-  advancementStatus: 'championship_qf' | 'consolation_qf' | 'eliminated' | 'pending';
+  advancementStatus: AdvancementStatus;
   clinchedRank?: number | null;
   isClinched?: boolean;
 }
@@ -148,16 +293,47 @@ export interface TiebreakerAnalysis {
 export interface TournamentData {
   id: string;
   name: string;
-  classification: string; // 'AAA', 'AA', 'A'
-  gender: string; // "Boys'" or "Girls'"
+  subtitle?: string;
+  classification: string;
+  gender: string;
   year: number | string;
   format: TournamentFormat;
   dates: string;
   location: string;
   venues: string[];
   mainVenue: string;
+  logoUrl?: string;
+  theme?: TournamentTheme;
+  dayLabels?: DayConfig[];
+  structureConfig?: TournamentStructureConfig;
+  tiebreakConfig?: TiebreakConfig;
+  rulesContent?: TournamentRulesConfig;
   teams: Team[];
   matches: Match[];
   lastUpdated: string;
-  isSkeletonMode: boolean; // whether initialized in skeleton state
+  createdAt?: string;
+  isSkeletonMode: boolean;
+  ownerUid?: string;
+  ownerEmail?: string;
+  collaboratorEmails?: string[];
 }
+
+export interface TournamentSummary {
+  id: string;
+  name: string;
+  subtitle?: string;
+  format: TournamentFormat;
+  dates: string;
+  location: string;
+  mainVenue: string;
+  logoUrl?: string;
+  theme?: TournamentTheme;
+  teamCount: number;
+  matchCount: number;
+  completedMatchCount: number;
+  ownerUid?: string;
+  ownerEmail?: string;
+  collaboratorEmails?: string[];
+  lastUpdated: string;
+}
+

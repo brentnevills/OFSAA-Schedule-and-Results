@@ -8,7 +8,7 @@ service cloud.firestore {
 
     // Security & Validation Primitives
     function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidConvenorId(id) {
@@ -31,21 +31,72 @@ service cloud.firestore {
       return request.auth != null && request.auth.token.email_verified == true;
     }
 
-    function isPrimaryConvenor() {
-      return isSignedIn() &&
-             request.auth.token.email is string &&
-             request.auth.token.email.lower() == 'brentnevills@gmail.com';
+    function userEmailLower() {
+      return request.auth.token.email is string ? request.auth.token.email.lower() : '';
     }
 
-    function isDelegatedConvenor() {
+    // Super Admin & Legacy Convenors
+    function isSuperAdmin() {
       return isSignedIn() &&
-             request.auth.token.email is string &&
-             exists(/databases/$(database)/documents/convenors/$(request.auth.token.email.lower()));
+             (userEmailLower() == 'brentnevills@gmail.com' ||
+              userEmailLower() == 'brent.nevills@sccdsb.net');
     }
 
-    // Primary convenor OR any delegated co-convenor listed in /convenors/{email}
-    function isConvenor() {
-      return isPrimaryConvenor() || isDelegatedConvenor();
+    function isLegacyPrimaryConvenor() {
+      return isSuperAdmin();
+    }
+
+    function isLegacyDelegatedConvenor() {
+      return isSignedIn() &&
+             userEmailLower().size() > 0 &&
+             exists(/databases/$(database)/documents/convenors/$(userEmailLower()));
+    }
+
+    function isLegacyConvenor() {
+      return isLegacyPrimaryConvenor() || isLegacyDelegatedConvenor();
+    }
+
+    // Controlled Tournament Creation Access (default: allowlist controlled by Super Admin)
+    function isCreatorAccessOpen() {
+      return exists(/databases/$(database)/documents/app_settings/creator_access) &&
+             get(/databases/$(database)/documents/app_settings/creator_access).data.mode == 'open';
+    }
+
+    function isApprovedCreator() {
+      return isSuperAdmin() ||
+             (userEmailLower().size() > 0 &&
+              exists(/databases/$(database)/documents/tournament_creators/$(userEmailLower())));
+    }
+
+    function canCreateTournament() {
+      return isSignedIn() && (isApprovedCreator() || isCreatorAccessOpen());
+    }
+
+    // Multi-tenant Tournament Ownership & Collaboration Helpers
+    function isTournamentOwner(data) {
+      return isSignedIn() &&
+             ((('ownerUid' in data) && data.ownerUid is string && data.ownerUid == request.auth.uid) ||
+              (('ownerEmail' in data) && data.ownerEmail is string && userEmailLower().size() > 0 && data.ownerEmail == userEmailLower()));
+    }
+
+    function isTournamentCollaborator(data) {
+      return isSignedIn() &&
+             userEmailLower().size() > 0 &&
+             ('collaboratorEmails' in data) &&
+             data.collaboratorEmails is list &&
+             userEmailLower() in data.collaboratorEmails;
+    }
+
+    function isLegacyTournamentAdmin(tournamentId, data) {
+      return tournamentId == 'ofsaa_boys_aaa_2026' &&
+             !('ownerUid' in data) &&
+             isLegacyConvenor();
+    }
+
+    function canEditTournament(tournamentId, data) {
+      return isTournamentOwner(data) ||
+             isTournamentCollaborator(data) ||
+             isLegacyTournamentAdmin(tournamentId, data);
     }
 
     function isValidConvenorDoc(data, docId) {
@@ -56,17 +107,30 @@ service cloud.firestore {
              data.email.size() <= 128 &&
              (!('label' in data) || (data.label is string && data.label.size() <= 80)) &&
              data.addedBy is string &&
-             data.addedBy == request.auth.token.email.lower() &&
+             data.addedBy == userEmailLower() &&
              data.addedBy.size() <= 128 &&
              data.addedAt is string &&
              data.addedAt.size() <= 64;
+    }
+
+    function isValidCreatorAccessDoc(data) {
+      return data.keys().hasAll(['mode', 'updatedAt']) &&
+             data.keys().hasOnly(['mode', 'updatedAt']) &&
+             data.mode in ['allowlist', 'open'] &&
+             data.updatedAt is string &&
+             data.updatedAt.size() <= 64;
     }
 
     function isValidTournament(data) {
       return data.keys().hasAll(['id', 'name', 'year', 'teams', 'matches']) &&
              data.keys().hasOnly([
                'id',
+               'ownerUid',
+               'ownerEmail',
+               'collaboratorEmails',
+               'createdAt',
                'name',
+               'subtitle',
                'classification',
                'gender',
                'year',
@@ -75,6 +139,12 @@ service cloud.firestore {
                'location',
                'venues',
                'mainVenue',
+               'logoUrl',
+               'theme',
+               'dayLabels',
+               'structureConfig',
+               'tiebreakConfig',
+               'rulesContent',
                'teams',
                'matches',
                'lastUpdated',
@@ -83,18 +153,41 @@ service cloud.firestore {
              !('adminPasswordHash' in data) &&
              !('adminUsername' in data) &&
              data.id is string && data.id.size() > 0 && data.id.size() <= 100 &&
+             (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() > 0 && data.ownerUid.size() <= 128)) &&
+             (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail == data.ownerEmail.lower() && data.ownerEmail.size() <= 128)) &&
+             (!('collaboratorEmails' in data) || (data.collaboratorEmails is list && data.collaboratorEmails.size() <= 20 && (data.collaboratorEmails.size() == 0 || (data.collaboratorEmails[0] is string && data.collaboratorEmails[0].size() <= 128)))) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
              data.name is string && data.name.size() > 0 && data.name.size() <= 200 &&
-             (!('classification' in data) || (data.classification is string && data.classification.size() <= 20)) &&
+             (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 200)) &&
+             (!('classification' in data) || (data.classification is string && data.classification.size() <= 30)) &&
              (!('gender' in data) || (data.gender is string && data.gender.size() <= 30)) &&
              (data.year is number || (data.year is string && data.year.size() <= 10)) &&
-             (!('format' in data) || (data.format in ['20-team', '16-team'])) &&
+             (!('format' in data) || (data.format in [
+               'pool_then_bracket',
+               'pool_repool_bracket',
+               'power_pools_bracket',
+               'pool_placement',
+               'bracket_only',
+               'double_elimination',
+               'pool_only',
+               'round_robin_double',
+               'custom',
+               '20-team',
+               '16-team'
+             ])) &&
              (!('dates' in data) || (data.dates is string && data.dates.size() <= 120)) &&
              (!('location' in data) || (data.location is string && data.location.size() <= 120)) &&
-             (!('venues' in data) || (data.venues is list && data.venues.size() <= 20 && (data.venues.size() == 0 || (data.venues[0] is string && data.venues[0].size() <= 100)))) &&
+             (!('venues' in data) || (data.venues is list && data.venues.size() <= 24 && (data.venues.size() == 0 || (data.venues[0] is string && data.venues[0].size() <= 100)))) &&
              (!('mainVenue' in data) || (data.mainVenue is string && data.mainVenue.size() <= 120)) &&
-             data.teams is list && data.teams.size() <= 50 &&
+             (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 1000)) &&
+             (!('theme' in data) || data.theme is map) &&
+             (!('dayLabels' in data) || (data.dayLabels is list && data.dayLabels.size() <= 14 && (data.dayLabels.size() == 0 || data.dayLabels[0] is map))) &&
+             (!('structureConfig' in data) || data.structureConfig is map) &&
+             (!('tiebreakConfig' in data) || data.tiebreakConfig is map) &&
+             (!('rulesContent' in data) || data.rulesContent is map) &&
+             data.teams is list && data.teams.size() <= 64 &&
              (data.teams.size() == 0 || data.teams[0] is map) &&
-             data.matches is list && data.matches.size() <= 150 &&
+             data.matches is list && data.matches.size() <= 320 &&
              (data.matches.size() == 0 || data.matches[0] is map) &&
              (!('lastUpdated' in data) || (data.lastUpdated is string && data.lastUpdated.size() <= 64)) &&
              (!('isSkeletonMode' in data) || data.isSkeletonMode is bool);
@@ -102,11 +195,12 @@ service cloud.firestore {
 
     function isValidTeamLogo(data, logoId) {
       return data.keys().hasAll(['teamId', 'logoUrl', 'updatedAt']) &&
-             data.keys().hasOnly(['teamId', 'logoUrl', 'updatedAt']) &&
+             data.keys().hasOnly(['teamId', 'tournamentId', 'logoUrl', 'updatedAt']) &&
              data.teamId is string &&
-             data.teamId == logoId &&
              data.teamId.size() > 0 &&
              data.teamId.size() <= 100 &&
+             (!('tournamentId' in data) || (data.tournamentId is string && isValidId(data.tournamentId))) &&
+             logoId.size() <= 128 &&
              data.logoUrl is string &&
              data.logoUrl.size() >= 10 &&
              data.logoUrl.size() <= 450000 &&
@@ -114,86 +208,117 @@ service cloud.firestore {
              data.updatedAt.size() <= 64;
     }
 
+    function canEditTeamLogo(data, logoId) {
+      return ('tournamentId' in data) && data.tournamentId is string
+        ? (exists(/databases/$(database)/documents/tournaments/$(data.tournamentId)) &&
+           canEditTournament(data.tournamentId, get(/databases/$(database)/documents/tournaments/$(data.tournamentId)).data))
+        : (data.teamId == logoId && isLegacyConvenor());
+    }
+
     // Connection validation path
     match /test/connection {
       allow get: if true;
     }
 
-    // Private co-convenor allowlist (managed strictly by primary convenor; PII protected)
+    // Global creator access mode setting (non-PII singleton config controlled exclusively by Super Admin)
+    match /app_settings/{settingId} {
+      allow get: if settingId == 'creator_access';
+      allow list: if false;
+      allow create, update: if isSuperAdmin() &&
+                               settingId == 'creator_access' &&
+                               isValidCreatorAccessDoc(incoming());
+      allow delete: if isSuperAdmin() && settingId == 'creator_access';
+    }
+
+    // Approved tournament creators allowlist (strictly isolated PII: only Super Admin lists/manages; user can check own doc)
+    match /tournament_creators/{creatorEmail} {
+      allow get: if isValidConvenorId(creatorEmail) &&
+                    isSignedIn() &&
+                    (isSuperAdmin() || userEmailLower() == creatorEmail);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() &&
+                       isValidConvenorId(creatorEmail) &&
+                       isValidConvenorDoc(incoming(), creatorEmail);
+      allow update: if isSuperAdmin() &&
+                       isValidConvenorId(creatorEmail) &&
+                       isValidConvenorDoc(incoming(), creatorEmail) &&
+                       incoming().email == existing().email &&
+                       incoming().addedBy == existing().addedBy &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['label', 'addedAt']);
+      allow delete: if isSuperAdmin() && isValidConvenorId(creatorEmail);
+    }
+
+    // Legacy co-convenor allowlist (preserved for legacy flagship tournament compatibility)
     match /convenors/{convenorEmail} {
       allow get: if isValidConvenorId(convenorEmail) &&
                     isSignedIn() &&
-                    (isPrimaryConvenor() ||
-                     (request.auth.token.email is string &&
-                      request.auth.token.email.lower() == convenorEmail));
-      allow list: if isPrimaryConvenor() && resource.data.addedBy == 'brentnevills@gmail.com';
-      allow create: if isPrimaryConvenor() &&
+                    (isLegacyPrimaryConvenor() || userEmailLower() == convenorEmail);
+      allow list: if isLegacyPrimaryConvenor() && resource.data.addedBy == 'brentnevills@gmail.com';
+      allow create: if isLegacyPrimaryConvenor() &&
                        isValidConvenorId(convenorEmail) &&
                        isValidConvenorDoc(incoming(), convenorEmail);
-      allow update: if isPrimaryConvenor() &&
+      allow update: if isLegacyPrimaryConvenor() &&
                        isValidConvenorId(convenorEmail) &&
                        isValidConvenorDoc(incoming(), convenorEmail) &&
                        incoming().email == existing().email &&
                        incoming().addedBy == existing().addedBy &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['label', 'addedAt']);
-      allow delete: if isPrimaryConvenor() && isValidConvenorId(convenorEmail);
+      allow delete: if isLegacyPrimaryConvenor() && isValidConvenorId(convenorEmail);
     }
 
-    // Real-time tournament state: public read for spectator devices, convenor-only authenticated writes
+    // Multi-tenant tournaments:
+    // - Anyone with the tournament link (?t=<id>) can read live scores in real time (get).
+    // - Signed-in users can list ONLY tournaments they own or collaborate on.
+    // - Creation is restricted by Super Admin creator control (Super Admins + /tournament_creators, or open if configured).
+    // - Owners can edit everything + collaborators + delete; collaborators can edit scores/schedule/teams.
     match /tournaments/{tournamentId} {
       allow get: if isValidId(tournamentId);
-      allow list: if false;
-      allow create: if isSignedIn() &&
+      allow list: if isSignedIn() &&
+                     (resource.data.ownerUid == request.auth.uid ||
+                      (request.auth.token.email is string &&
+                       resource.data.collaboratorEmails is list &&
+                       request.auth.token.email.lower() in resource.data.collaboratorEmails));
+      allow create: if canCreateTournament() &&
                        isValidId(tournamentId) &&
                        isValidTournament(incoming()) &&
-                       isConvenor();
-      // Note: isValidTournament(incoming()) forbids legacy keys in incoming(), so any legacy keys
-      // listed here in affectedKeys() can only be removed during cleanup, never added or retained.
+                       incoming().id == tournamentId &&
+                       incoming().ownerUid is string &&
+                       incoming().ownerUid == request.auth.uid &&
+                       (!('ownerEmail' in incoming()) || (userEmailLower().size() > 0 && incoming().ownerEmail == userEmailLower()));
       allow update: if isSignedIn() &&
                        isValidId(tournamentId) &&
                        isValidTournament(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'id',
-                         'name',
-                         'classification',
-                         'gender',
-                         'year',
-                         'format',
-                         'dates',
-                         'location',
-                         'venues',
-                         'mainVenue',
-                         'teams',
-                         'matches',
-                         'lastUpdated',
-                         'isSkeletonMode',
-                         'adminPasswordHash',
-                         'adminUsername',
-                         'updatedAt',
-                         'hostSchool',
-                         'convenor'
-                       ]) &&
-                       isConvenor();
-      allow delete: if false;
+                       incoming().id == existing().id &&
+                       (!('ownerUid' in existing()) || incoming().ownerUid == existing().ownerUid) &&
+                       (!('ownerEmail' in existing()) || incoming().ownerEmail == existing().ownerEmail) &&
+                       (
+                         (isTournamentOwner(existing()) || isLegacyTournamentAdmin(tournamentId, existing())) ||
+                         (isTournamentCollaborator(existing()) &&
+                          !incoming().diff(existing()).affectedKeys().hasAny(['ownerUid', 'ownerEmail', 'collaboratorEmails', 'createdAt']))
+                       );
+      allow delete: if isSignedIn() &&
+                       isValidId(tournamentId) &&
+                       (isTournamentOwner(existing()) || isLegacyTournamentAdmin(tournamentId, existing()));
     }
 
-    // Per-team logos stored independently to keep the main tournament document compact and fast
+    // Per-team & tournament brand logos stored independently and scoped by parent tournament permissions
     match /team_logos/{logoId} {
       allow get: if isValidId(logoId);
       allow list: if false;
       allow create: if isSignedIn() &&
                        isValidId(logoId) &&
                        isValidTeamLogo(incoming(), logoId) &&
-                       isConvenor();
+                       canEditTeamLogo(incoming(), logoId);
       allow update: if isSignedIn() &&
                        isValidId(logoId) &&
                        isValidTeamLogo(incoming(), logoId) &&
                        incoming().teamId == existing().teamId &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['logoUrl', 'updatedAt']) &&
-                       isConvenor();
+                       (!('tournamentId' in existing()) || incoming().tournamentId == existing().tournamentId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['logoUrl', 'updatedAt', 'tournamentId']) &&
+                       canEditTeamLogo(incoming(), logoId);
       allow delete: if isSignedIn() &&
                        isValidId(logoId) &&
-                       isConvenor();
+                       canEditTeamLogo(existing(), logoId);
     }
   }
 }

@@ -30,7 +30,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   private handleResetCache = () => {
     try {
-      localStorage.removeItem('ofsaa_volleyball_2026_data');
+      localStorage.removeItem('championship_tournament_hub_v4');
       sessionStorage.clear();
     } catch {}
     window.location.reload();
@@ -53,7 +53,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <div className="flex flex-col sm:flex-row gap-2 pt-2 justify-center">
               <button
                 onClick={this.handleReload}
-                className="px-4 py-2 bg-[#0b2341] hover:bg-[#163a66] text-white text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 transition-colors"
+                className="px-4 py-2 bg-t-primary hover-bg-t-primary-dark text-t-primary-fg text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 transition-colors"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Reload Page</span>

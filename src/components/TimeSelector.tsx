@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTournament } from '../context/TournamentContext';
-import { Clock, Check, Edit2, Calendar, X } from 'lucide-react';
+import { Clock, Check, Edit2, X } from 'lucide-react';
+import { DEFAULT_DAY_LABELS } from '../data/defaultData';
 
 interface TimeSelectorProps {
   matchId: string;
@@ -13,6 +14,7 @@ interface TimeSelectorProps {
 }
 
 export const TIME_PRESETS = [
+  '8:00 AM',
   '8:30 AM',
   '9:00 AM',
   '10:00 AM',
@@ -31,32 +33,36 @@ export const TimeSelector: React.FC<TimeSelectorProps> = ({
   matchId,
   currentTime = '9:00 AM',
   currentDay = 1,
-  currentDayLabel = 'Day 1 - Thursday',
+  currentDayLabel,
   onOpenLogin,
   className = '',
-  compact = false,
 }) => {
-  const { updateMatch, isAdmin } = useTournament();
+  const { tournament, updateMatch, isAdmin } = useTournament();
   const [isOpen, setIsOpen] = useState(false);
   const [selectedDay, setSelectedDay] = useState<number>(currentDay);
-  const [selectedDayLabel, setSelectedDayLabel] = useState<string>(currentDayLabel);
+  const [selectedDayLabel, setSelectedDayLabel] = useState<string>(currentDayLabel || '');
   const [customTime, setCustomTime] = useState<string>('');
   const [isCustomMode, setIsCustomMode] = useState<boolean>(false);
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
 
-  const handleSelectTime = async (timeToSet: string, dayToSet?: number, dayLabelToSet?: string) => {
+  const daysList =
+    tournament.dayLabels && tournament.dayLabels.length > 0
+      ? tournament.dayLabels
+      : DEFAULT_DAY_LABELS;
+
+  const resolveDayLabel = (dayNum: number) =>
+    daysList.find((d) => d.day === dayNum)?.label || `Day ${dayNum}`;
+
+  const handleSelectTime = async (
+    timeToSet: string,
+    dayToSet?: number,
+    dayLabelToSet?: string
+  ) => {
     const trimmedTime = timeToSet.trim();
     if (!trimmedTime) return;
 
-    const dayNum = (dayToSet !== undefined ? dayToSet : selectedDay) as 1 | 2 | 3;
-    const label =
-      dayLabelToSet !== undefined
-        ? dayLabelToSet
-        : dayNum === 1
-        ? 'Day 1 - Thursday'
-        : dayNum === 2
-        ? 'Day 2 - Friday'
-        : 'Day 3 - Saturday';
+    const dayNum = dayToSet !== undefined ? dayToSet : selectedDay;
+    const label = dayLabelToSet || selectedDayLabel || resolveDayLabel(dayNum);
 
     try {
       await updateMatch(matchId, {
@@ -77,13 +83,7 @@ export const TimeSelector: React.FC<TimeSelectorProps> = ({
 
   const handleDayChange = (dayNum: number) => {
     setSelectedDay(dayNum);
-    setSelectedDayLabel(
-      dayNum === 1
-        ? 'Day 1 - Thursday'
-        : dayNum === 2
-        ? 'Day 2 - Friday'
-        : 'Day 3 - Saturday'
-    );
+    setSelectedDayLabel(resolveDayLabel(dayNum));
   };
 
   const handleCustomSubmit = (e: React.FormEvent) => {
@@ -97,7 +97,7 @@ export const TimeSelector: React.FC<TimeSelectorProps> = ({
     return (
       <span
         onClick={onOpenLogin}
-        title={onOpenLogin ? 'Convenors can log in to edit game start time' : undefined}
+        title={onOpenLogin ? 'Convenors can log in to edit match time' : undefined}
         className={`font-bold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md text-[11px] flex items-center gap-1 ${
           onOpenLogin ? 'cursor-pointer hover:bg-slate-200 transition-colors' : ''
         } ${className}`}
@@ -109,16 +109,19 @@ export const TimeSelector: React.FC<TimeSelectorProps> = ({
   }
 
   return (
-    <div className={`relative inline-block text-left ${className}`} onClick={(e) => e.stopPropagation()}>
+    <div
+      className={`relative inline-block text-left ${className}`}
+      onClick={(e) => e.stopPropagation()}
+    >
       <button
         type="button"
         onClick={() => {
           setSelectedDay(currentDay);
-          setSelectedDayLabel(currentDayLabel);
+          setSelectedDayLabel(currentDayLabel || resolveDayLabel(currentDay));
           setIsOpen(!isOpen);
         }}
-        className={`font-bold text-[#0b2341] bg-slate-100 hover:bg-sky-50 border border-slate-300 hover:border-sky-400 px-2 py-0.5 rounded-md text-[11px] flex items-center gap-1 transition-all shadow-2xs group ${
-          isOpen ? 'ring-2 ring-sky-400 bg-sky-50' : ''
+        className={`font-bold text-t-primary bg-slate-100 hover:bg-t-accent-soft border border-slate-300 hover:border-t-accent px-2 py-0.5 rounded-md text-[11px] flex items-center gap-1 transition-all shadow-2xs group ${
+          isOpen ? 'ring-2 ring-sky-400 bg-t-accent-soft' : ''
         }`}
         title="Click to edit match time and day"
       >
@@ -131,13 +134,12 @@ export const TimeSelector: React.FC<TimeSelectorProps> = ({
         )}
       </button>
 
-      {/* Popover Menu */}
       {isOpen && (
         <div className="absolute left-0 top-full mt-1.5 z-40 bg-white border border-slate-200 rounded-xl shadow-xl p-3 w-64 text-xs text-slate-800 animate-in fade-in duration-150">
           <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
-            <span className="font-extrabold text-[11px] text-[#0b2341] uppercase tracking-wider flex items-center gap-1">
+            <span className="font-extrabold text-[11px] text-t-primary uppercase tracking-wider flex items-center gap-1">
               <Clock className="w-3.5 h-3.5 text-sky-600" />
-              <span>Match Time & Day</span>
+              <span>Match Time &amp; Day</span>
             </span>
             <button
               onClick={() => setIsOpen(false)}
@@ -147,28 +149,25 @@ export const TimeSelector: React.FC<TimeSelectorProps> = ({
             </button>
           </div>
 
-          {/* Championship Day Selector */}
+          {/* Dynamic Day Selector */}
           <div className="mb-2.5">
             <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
-              Championship Day
+              Tournament Day
             </label>
             <div className="grid grid-cols-3 gap-1">
-              {[
-                { day: 1, label: 'Thu (D1)' },
-                { day: 2, label: 'Fri (D2)' },
-                { day: 3, label: 'Sat (D3)' },
-              ].map(({ day, label }) => (
+              {daysList.map((d) => (
                 <button
-                  key={day}
+                  key={d.day}
                   type="button"
-                  onClick={() => handleDayChange(day)}
-                  className={`py-1 text-[11px] font-extrabold rounded-md border text-center transition-all ${
-                    selectedDay === day
-                      ? 'bg-[#0b2341] text-sky-300 border-[#0b2341]'
+                  onClick={() => handleDayChange(d.day)}
+                  className={`py-1 px-1 text-[11px] font-extrabold rounded-md border text-center truncate transition-all ${
+                    selectedDay === d.day
+                      ? 'bg-t-primary text-t-accent border-t-primary'
                       : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
                   }`}
+                  title={d.label}
                 >
-                  {label}
+                  {d.shortLabel || `Day ${d.day}`}
                 </button>
               ))}
             </div>
@@ -187,7 +186,7 @@ export const TimeSelector: React.FC<TimeSelectorProps> = ({
                     onClick={() => handleSelectTime(t)}
                     className={`py-1 px-1.5 rounded text-[11px] font-mono font-bold border transition-colors ${
                       currentTime === t
-                        ? 'bg-sky-50 text-sky-800 border-sky-300 font-black'
+                        ? 'bg-t-accent-soft text-t-primary border-t-accent font-black'
                         : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
                     }`}
                   >
@@ -233,7 +232,7 @@ export const TimeSelector: React.FC<TimeSelectorProps> = ({
                 <button
                   type="submit"
                   disabled={!customTime.trim()}
-                  className="flex-1 py-1 px-2 bg-[#0b2341] hover:bg-[#163a66] disabled:opacity-40 text-white text-xs font-bold rounded-lg shadow-2xs"
+                  className="flex-1 py-1 px-2 bg-t-primary hover-bg-t-primary-dark disabled:opacity-40 text-t-primary-fg text-xs font-bold rounded-lg shadow-2xs"
                 >
                   Save Time
                 </button>

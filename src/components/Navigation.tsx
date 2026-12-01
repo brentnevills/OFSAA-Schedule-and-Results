@@ -1,15 +1,21 @@
 import React from 'react';
-import { 
-  BarChart3, 
-  Trophy, 
-  CalendarDays, 
-  ListOrdered, 
-  FileText, 
-  SlidersHorizontal
+import {
+  BarChart3,
+  Trophy,
+  CalendarDays,
+  ListOrdered,
+  FileText,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useTournament } from '../context/TournamentContext';
 
-export type TabKey = 'standings' | 'schedule' | 'playoffs' | 'seeding' | 'tiebreakers' | 'admin';
+export type TabKey =
+  | 'standings'
+  | 'schedule'
+  | 'playoffs'
+  | 'seeding'
+  | 'tiebreakers'
+  | 'admin';
 
 interface NavigationProps {
   activeTab: TabKey;
@@ -18,22 +24,69 @@ interface NavigationProps {
 }
 
 export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab }) => {
-  const { isAdmin } = useTournament();
+  const { tournament, isAdmin } = useTournament();
+  const formatMode =
+    tournament.structureConfig?.formatMode ||
+    (tournament.format === '20-team' || tournament.format === '16-team'
+      ? 'pool_then_bracket'
+      : tournament.format);
 
-  const tabs: { key: TabKey; label: string; icon: React.ReactNode }[] = [
-    { key: 'standings', label: 'Pools & Standings', icon: <BarChart3 className="w-4 h-4" /> },
-    { key: 'schedule', label: 'Schedule & Scores', icon: <CalendarDays className="w-4 h-4" /> },
-    { key: 'playoffs', label: 'Playoff Brackets', icon: <Trophy className="w-4 h-4" /> },
-    { key: 'seeding', label: 'Seeding Table', icon: <ListOrdered className="w-4 h-4" /> },
-    { key: 'tiebreakers', label: 'Official Regulations', icon: <FileText className="w-4 h-4" /> },
-  ];
+  const hasPools = formatMode !== 'bracket_only' && formatMode !== 'double_elimination';
+  const hasBrackets = formatMode !== 'pool_only' && formatMode !== 'round_robin_double';
 
-  // Only display Convenor Admin tab if the convenor is authenticated (hidden for public viewers)
+  const tabs: { key: TabKey; label: string; icon: React.ReactNode }[] = [];
+
+  if (hasPools) {
+    tabs.push({
+      key: 'standings',
+      label:
+        formatMode === 'pool_repool_bracket'
+          ? 'Pools & Re-Pools'
+          : formatMode === 'power_pools_bracket'
+          ? 'Power Pools & Standings'
+          : 'Pools & Standings',
+      icon: <BarChart3 className="w-4 h-4" />,
+    });
+  }
+
+  tabs.push({
+    key: 'schedule',
+    label: 'Schedule & Scores',
+    icon: <CalendarDays className="w-4 h-4" />,
+  });
+
+  if (hasBrackets) {
+    tabs.push({
+      key: 'playoffs',
+      label:
+        formatMode === 'double_elimination'
+          ? 'Double-Elim Bracket'
+          : formatMode === 'bracket_only'
+          ? 'Tournament Bracket'
+          : formatMode === 'pool_placement'
+          ? 'Placement Brackets'
+          : 'Playoff Brackets',
+      icon: <Trophy className="w-4 h-4" />,
+    });
+  }
+
+  tabs.push({
+    key: 'seeding',
+    label: hasPools ? 'Seeding & Pools' : 'Seeds & Teams',
+    icon: <ListOrdered className="w-4 h-4" />,
+  });
+
+  tabs.push({
+    key: 'tiebreakers',
+    label: 'Rules & Info',
+    icon: <FileText className="w-4 h-4" />,
+  });
+
   if (isAdmin) {
     tabs.push({
       key: 'admin',
-      label: 'Convenor Control',
-      icon: <SlidersHorizontal className="w-4 h-4 text-sky-400" />
+      label: 'Convenor Studio',
+      icon: <SlidersHorizontal className="w-4 h-4 text-t-accent" />,
     });
   }
 
@@ -44,26 +97,24 @@ export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab 
           {tabs.map((tab) => {
             const isActive = activeTab === tab.key;
             const isConvenorTab = tab.key === 'admin';
-            
+
             return (
               <button
                 key={tab.key}
+                type="button"
                 onClick={() => setActiveTab(tab.key)}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap transition-all duration-150 ${
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition-all duration-150 ${
                   isActive
                     ? isConvenorTab
-                      ? 'bg-[#0b2341] text-sky-300 shadow-sm ring-2 ring-sky-400/40'
-                      : 'bg-[#0b2341] text-white shadow-sm'
+                      ? 'bg-t-primary text-t-accent shadow-sm ring-2 ring-sky-400/40'
+                      : 'bg-t-primary text-t-primary-fg shadow-sm'
                     : isConvenorTab
-                      ? 'text-sky-900 bg-sky-50 hover:bg-sky-100 border border-sky-200'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                    ? 'text-t-primary bg-t-accent-soft hover:opacity-90 border border-t-accent/40'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                 }`}
               >
                 {tab.icon}
                 <span>{tab.label}</span>
-                {isConvenorTab && (
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                )}
               </button>
             );
           })}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { TournamentProvider, useTournament } from './context/TournamentContext';
+import { HomePage } from './components/HomePage';
 import { Header } from './components/Header';
 import { Navigation, TabKey } from './components/Navigation';
 import { PoolStandingsView } from './components/PoolStandingsView';
@@ -12,18 +13,29 @@ import { LoginModal } from './components/LoginModal';
 import { RegulationsModal } from './components/RegulationsModal';
 import { AdminScoreModal } from './components/AdminScoreModal';
 import { AdminTeamModal } from './components/AdminTeamModal';
+import { ExportResultsModal } from './components/ExportResultsModal';
+import { ShareModal } from './components/ShareModal';
 import { Match, PoolId } from './types/tournament';
-import { ShieldCheck, Lock, CheckCircle2 } from 'lucide-react';
+import { ShieldCheck, Lock, CheckCircle2, Home, Trophy } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
 function TournamentApp() {
-  const { tournament, isAdmin } = useTournament();
+  const {
+    activeTournamentId,
+    goHome,
+    tournamentNotFound,
+    isLoading,
+    tournament,
+    isAdmin,
+  } = useTournament();
 
   const [activeTab, setActiveTab] = useState<TabKey>('standings');
 
   // Modals state
   const [isLoginOpen, setIsLoginOpen] = useState<boolean>(false);
   const [isRegulationsOpen, setIsRegulationsOpen] = useState<boolean>(false);
+  const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
+  const [isShareOpen, setIsShareOpen] = useState<boolean>(false);
   const [scoreModalMatch, setScoreModalMatch] = useState<Match | null>(null);
   const [editTeamId, setEditTeamId] = useState<string | null>(null);
   const [teamSaveToast, setTeamSaveToast] = useState<string | null>(null);
@@ -31,6 +43,32 @@ function TournamentApp() {
   // Match highlight state when clicking from standings matrix
   const [highlightedMatchId, setHighlightedMatchId] = useState<string | null>(null);
   const [returnToStandingsPool, setReturnToStandingsPool] = useState<PoolId | null>(null);
+
+  const formatMode =
+    tournament.structureConfig?.formatMode ||
+    (tournament.format === '20-team' || tournament.format === '16-team'
+      ? 'pool_then_bracket'
+      : tournament.format);
+
+  const isBracketOnly =
+    formatMode === 'bracket_only' || formatMode === 'double_elimination';
+  const isPoolOnly =
+    formatMode === 'pool_only' || formatMode === 'round_robin_double';
+
+  // Keep activeTab valid when tournament format changes or leaving admin
+  useEffect(() => {
+    if (isBracketOnly && activeTab === 'standings') {
+      setActiveTab('playoffs');
+    } else if (isPoolOnly && activeTab === 'playoffs') {
+      setActiveTab('standings');
+    }
+  }, [isBracketOnly, isPoolOnly, activeTab]);
+
+  useEffect(() => {
+    if (!isAdmin && activeTab === 'admin') {
+      setActiveTab(isBracketOnly ? 'playoffs' : 'standings');
+    }
+  }, [isAdmin, activeTab, isBracketOnly]);
 
   const handleNavigateToMatch = (match: Match) => {
     setHighlightedMatchId(match.id);
@@ -41,7 +79,7 @@ function TournamentApp() {
   };
 
   const handleReturnToStandings = () => {
-    setActiveTab('standings');
+    setActiveTab(isBracketOnly ? 'schedule' : 'standings');
   };
 
   useEffect(() => {
@@ -50,8 +88,9 @@ function TournamentApp() {
     return () => window.clearTimeout(timer);
   }, [teamSaveToast]);
 
-  // Hidden shortcut to open convenor portal: Ctrl+Shift+A or Cmd+Shift+A
+  // Shortcut to open convenor portal: Ctrl+Shift+A or Cmd+Shift+A
   useEffect(() => {
+    if (!activeTournamentId) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'A' || e.key === 'a')) {
         e.preventDefault();
@@ -60,24 +99,53 @@ function TournamentApp() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [activeTournamentId]);
+
+  // Homepage view when no tournament ID (?t=...) is selected
+  if (!activeTournamentId) {
+    return <HomePage />;
+  }
+
+  // Friendly Not Found view for invalid/deleted shared links
+  if (tournamentNotFound && !isLoading) {
+    return (
+      <div className="min-h-screen bg-[#f8fafc] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
+          <Trophy className="w-10 h-10 text-slate-300 mx-auto" />
+          <h1 className="font-display text-xl font-bold text-slate-900">
+            Tournament Not Found
+          </h1>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            This tournament link may have expired or been deleted by its organizer. Return to Tournament Hub to create a new event or browse your saved tournaments.
+          </p>
+          <button
+            type="button"
+            onClick={goHome}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0b2341] hover:bg-[#07172b] text-white text-xs font-bold transition-colors"
+          >
+            <Home className="w-4 h-4 text-sky-400" />
+            <span>Return to Tournament Hub</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#f4f7fb] text-slate-800 flex flex-col font-sans selection:bg-sky-500 selection:text-white">
-      {/* Header with UCC Chatham colors */}
       <Header
         onOpenLogin={() => setIsLoginOpen(true)}
         onOpenRegulations={() => setIsRegulationsOpen(true)}
+        onOpenExport={() => setIsExportOpen(true)}
+        onOpenShare={() => setIsShareOpen(true)}
       />
 
-      {/* Navigation */}
       <Navigation
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         onOpenLogin={() => setIsLoginOpen(true)}
       />
 
-      {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         {activeTab === 'standings' && (
           <PoolStandingsView
@@ -85,6 +153,7 @@ function TournamentApp() {
             onOpenTeamModal={(tId) => setEditTeamId(tId)}
             onViewTiebreakerRules={() => setActiveTab('tiebreakers')}
             onNavigateToMatch={handleNavigateToMatch}
+            onOpenExport={() => setIsExportOpen(true)}
           />
         )}
 
@@ -100,16 +169,15 @@ function TournamentApp() {
         )}
 
         {activeTab === 'playoffs' && (
-          <PlayoffsView 
-            onOpenScoreModal={(m) => setScoreModalMatch(m)} 
+          <PlayoffsView
+            onOpenScoreModal={(m) => setScoreModalMatch(m)}
             onOpenLogin={() => setIsLoginOpen(true)}
+            onOpenExport={() => setIsExportOpen(true)}
           />
         )}
 
         {activeTab === 'seeding' && (
-          <SeedingTableView
-            onOpenTeamModal={(tId) => setEditTeamId(tId)}
-          />
+          <SeedingTableView onOpenTeamModal={(tId) => setEditTeamId(tId)} />
         )}
 
         {activeTab === 'tiebreakers' && <TiebreakerRulesView />}
@@ -122,52 +190,78 @@ function TournamentApp() {
         )}
       </main>
 
-      {/* Footer */}
+      {/* Dynamic Footer */}
       <footer className="bg-white border-t border-slate-200 py-6 text-xs text-slate-500 mt-auto">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-[#0b2341]">
-              OFSAA Boys AAA Volleyball 2026 Championship
-            </span>
-            <span className="text-slate-300">•</span>
-            <span className="text-slate-600 font-medium">
-              Host School: Ursuline College Chatham (UCC)
-            </span>
+          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+            <span className="font-bold text-t-primary">{tournament.name}</span>
+            {tournament.mainVenue && (
+              <>
+                <span className="text-slate-300">·</span>
+                <span className="text-slate-600 font-medium">
+                  Host: {tournament.mainVenue}
+                  {tournament.location ? ` (${tournament.location})` : ''}
+                </span>
+              </>
+            )}
           </div>
 
-          <div className="flex items-center gap-3 text-slate-500 text-[11px]">
+          <div className="flex flex-wrap items-center justify-center gap-3 text-slate-500 text-[11px]">
             <button
+              type="button"
+              onClick={goHome}
+              className="hover:text-sky-700 transition-colors font-medium"
+            >
+              Create a Tournament
+            </button>
+            <span>·</span>
+            <button
+              type="button"
+              onClick={() => setIsShareOpen(true)}
+              className="hover:text-sky-700 transition-colors font-medium"
+            >
+              Share Spectator Link
+            </button>
+            <span>·</span>
+            <button
+              type="button"
               onClick={() => setIsRegulationsOpen(true)}
               className="hover:text-sky-700 transition-colors font-medium"
             >
-              Playing Regulations
+              Rules &amp; Info
             </button>
-            <span>•</span>
+            <span>·</span>
             {isAdmin ? (
-              <span className="text-emerald-700 font-bold flex items-center gap-1 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+              <span className="text-emerald-700 font-bold flex items-center gap-1">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                Convenor Logged In
+                Convenor Editor Active
               </span>
             ) : (
-              /* Discreet convenor link */
               <button
+                type="button"
                 onClick={() => setIsLoginOpen(true)}
                 className="text-slate-400 hover:text-slate-600 flex items-center gap-1 transition-colors"
                 title="Convenor Administration"
               >
                 <Lock className="w-3 h-3 text-slate-400" />
-                <span>Convenor Access</span>
+                <span>Convenor Sign-In</span>
               </button>
             )}
           </div>
         </div>
       </footer>
 
-      {/* Modals */}
       <LoginModal
         isOpen={isLoginOpen}
         onClose={() => setIsLoginOpen(false)}
-        onSuccess={() => setActiveTab('admin')}
+        onSuccess={() => {
+          if (isAdmin) setActiveTab('admin');
+        }}
+      />
+
+      <ShareModal
+        isOpen={isShareOpen}
+        onClose={() => setIsShareOpen(false)}
       />
 
       <RegulationsModal
@@ -187,17 +281,23 @@ function TournamentApp() {
         onSaved={(msg) => setTeamSaveToast(msg)}
       />
 
+      <ExportResultsModal
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+        onExported={(msg) => setTeamSaveToast(msg)}
+      />
+
       {teamSaveToast && (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-50 max-w-sm bg-[#0b2341] text-white px-4 py-3 rounded-xl shadow-xl border border-sky-400/50 flex items-center gap-2.5 text-xs font-bold"
+          className="fixed bottom-5 right-5 z-50 max-w-sm bg-t-primary text-t-primary-fg px-4 py-3 rounded-xl shadow-xl border border-t-accent/60 flex items-center gap-2.5 text-xs font-bold"
         >
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="flex-1">{teamSaveToast}</span>
           <button
             type="button"
             onClick={() => setTeamSaveToast(null)}
-            className="text-sky-300 hover:text-white text-[11px] font-semibold"
+            className="text-t-accent hover:opacity-80 text-[11px] font-semibold"
           >
             Dismiss
           </button>

@@ -26,7 +26,7 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
     console.error('App Error Caught by Boundary:', error, errorInfo);
   }
 
-  handleReset = () => {
+  private handleReset = () => {
     try {
       localStorage.clear();
       sessionStorage.clear();
@@ -40,20 +40,18 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
         <div className="min-h-screen bg-[#0b2341] text-white flex items-center justify-center p-4 font-sans">
           <div className="max-w-md w-full bg-white text-slate-800 rounded-2xl p-6 shadow-2xl border-t-4 border-sky-400 text-center">
             <div className="w-16 h-16 mx-auto mb-4 bg-sky-50 rounded-full flex items-center justify-center border border-sky-200">
-              <img
-                src="./favicon.png"
-                alt="OFSAA Logo"
-                className="w-10 h-10 object-contain drop-shadow-sm"
-                onError={(e) => {
-                  (e.target as HTMLElement).style.display = 'none';
-                }}
-              />
+              <svg viewBox="0 0 64 64" className="w-10 h-10 text-[#0b2341]" aria-hidden="true">
+                <circle cx="32" cy="32" r="28" fill="#0b2341" stroke="#38bdf8" strokeWidth="3" />
+                <path d="M12 22 C24 30, 40 30, 52 22" fill="none" stroke="#38bdf8" strokeWidth="2.5" />
+                <path d="M12 42 C24 34, 40 34, 52 42" fill="none" stroke="#ffffff" strokeWidth="2.5" />
+                <path d="M32 4 C26 20, 26 44, 32 60" fill="none" stroke="#38bdf8" strokeWidth="2.5" />
+              </svg>
             </div>
             <h2 className="text-xl font-black text-[#0b2341] mb-2">
-              OFSAA Volleyball Championship
+              Championship Tournament Portal
             </h2>
             <p className="text-xs text-slate-600 mb-6 leading-relaxed">
-              The tournament portal encountered a momentary display issue. Click below to refresh the live tournament schedule and standings.
+              The tournament portal encountered a momentary display issue. Click below to refresh the live schedule and standings.
             </p>
             <div className="flex flex-col gap-2">
               <button

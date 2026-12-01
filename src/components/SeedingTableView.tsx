@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useTournament, extractSaveErrorMessage } from '../context/TournamentContext';
 import { TeamLogo } from './TeamLogo';
 import { ListOrdered, Edit3, CheckCircle2, Clock, UserPlus } from 'lucide-react';
@@ -8,18 +8,56 @@ interface SeedingTableViewProps {
 }
 
 export const SeedingTableView: React.FC<SeedingTableViewProps> = ({ onOpenTeamModal }) => {
-  const { tournament, isAdmin, updateTeamSeed, updateTeam } = useTournament();
-  const [seedingNotice, setSeedingNotice] = useState<{ text: string; error?: boolean } | null>(null);
+  const { tournament, isAdmin, updateTeamSeed, updateTeam, standingsByPool } = useTournament();
+  const [seedingNotice, setSeedingNotice] = useState<{ text: string; error?: boolean } | null>(
+    null
+  );
 
-  const sortedTeams = [...tournament.teams].sort((a, b) => a.seed - b.seed);
+  const sortedTeams = useMemo(
+    () => [...tournament.teams].sort((a, b) => a.seed - b.seed),
+    [tournament.teams]
+  );
+
+  const formatMode =
+    tournament.structureConfig?.formatMode ||
+    (tournament.format === '20-team' || tournament.format === '16-team'
+      ? 'pool_then_bracket'
+      : tournament.format);
+  const isBracketOnly =
+    formatMode === 'bracket_only' || formatMode === 'double_elimination';
+  const poolLetters = useMemo(() => Object.keys(standingsByPool).sort(), [standingsByPool]);
+
+  const poolMatrixRows = useMemo(() => {
+    if (isBracketOnly || poolLetters.length === 0) return [];
+    const byPool: Record<string, typeof sortedTeams> = {};
+    let maxDepth = 0;
+    for (const p of poolLetters) {
+      const list = sortedTeams
+        .filter((t) => t.pool === p)
+        .sort((a, b) => {
+          const sa = parseInt(a.poolSlot.replace(/\D/g, '') || String(a.seed), 10);
+          const sb = parseInt(b.poolSlot.replace(/\D/g, '') || String(b.seed), 10);
+          return sa - sb;
+        });
+      byPool[p] = list;
+      if (list.length > maxDepth) maxDepth = list.length;
+    }
+    return Array.from({ length: maxDepth }, (_, rowIdx) => ({
+      rowIdx,
+      cells: poolLetters.map((p) => byPool[p][rowIdx] || null),
+    }));
+  }, [isBracketOnly, poolLetters, sortedTeams]);
 
   const handleSeedChange = async (teamId: string, label: string, newSeed: number) => {
     try {
       await updateTeamSeed(teamId, newSeed);
-      setSeedingNotice({ text: `Moved ${label} to Seed #${newSeed} and synced draw.` });
+      setSeedingNotice({ text: `Moved ${label} to Seed #${newSeed} and updated draw.` });
       setTimeout(() => setSeedingNotice(null), 3500);
     } catch (err) {
-      setSeedingNotice({ text: `Failed to change seed: ${extractSaveErrorMessage(err)}`, error: true });
+      setSeedingNotice({
+        text: `Failed to change seed: ${extractSaveErrorMessage(err)}`,
+        error: true,
+      });
     }
   };
 
@@ -31,33 +69,39 @@ export const SeedingTableView: React.FC<SeedingTableViewProps> = ({ onOpenTeamMo
       });
       setTimeout(() => setSeedingNotice(null), 3500);
     } catch (err) {
-      setSeedingNotice({ text: `Failed to update status: ${extractSaveErrorMessage(err)}`, error: true });
+      setSeedingNotice({
+        text: `Failed to update status: ${extractSaveErrorMessage(err)}`,
+        error: true,
+      });
     }
   };
 
   return (
     <div className="space-y-6">
-      {/* Introduction Card */}
+      {/* Header Card */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <h2 className="text-lg font-black text-[#0b2341] flex items-center gap-2">
+            <h2 className="text-lg font-black text-t-primary flex items-center gap-2">
               <ListOrdered className="w-5 h-5 text-sky-600" />
-              <span>Championship Seeding & Draw Distribution</span>
+              <span>Tournament Seeding &amp; {isBracketOnly ? 'Bracket Order' : 'Pool Draw'}</span>
             </h2>
             <p className="text-xs text-slate-600 mt-1 max-w-3xl">
-              In accordance with OFSAA Playing Regulations Section 2, teams are seeded 1 through {tournament.teams.length} and distributed across Pools A, B, C, and D based on the official OFSAA serpentine matrix.
+              {formatMode === 'double_elimination'
+                ? `${tournament.teams.length} teams seeded #1 through #${tournament.teams.length} into the Double-Elimination Winners & Losers Bracket.`
+                : isBracketOnly
+                ? `${tournament.teams.length} teams seeded #1 through #${tournament.teams.length} into the Single-Elimination Bracket draw.`
+                : formatMode === 'power_pools_bracket'
+                ? `${tournament.teams.length} teams tiered with top seeds in Power Pool A and remaining seeds balanced across Pools ${poolLetters.slice(1).join(', ') || 'B+'}.`
+                : `${tournament.teams.length} teams seeded #1 through #${tournament.teams.length} and balanced across ${poolLetters.length} pool${
+                    poolLetters.length === 1 ? '' : 's'
+                  } (${poolLetters.join(', ')}) via serpentine seeding.`}
             </p>
           </div>
-          <div className="text-xs font-bold bg-sky-50 text-[#0b2341] px-3.5 py-1.5 rounded-xl border border-sky-200 self-start">
-            {tournament.teams.filter((t) => t.isQualified).length} of {tournament.teams.length} Teams Confirmed
+          <div className="text-xs font-bold bg-t-accent-soft text-t-primary px-3.5 py-1.5 rounded-xl border border-t-accent/40 self-start">
+            {tournament.teams.filter((t) => t.isQualified).length} of {tournament.teams.length} Teams
+            Confirmed
           </div>
-        </div>
-
-        {/* Official Criteria */}
-        <div className="mt-4 pt-3.5 border-t border-slate-100 text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200">
-          <span className="font-extrabold text-slate-900">OFSAA Seeding Factors (Regulation 2.b): </span>
-          Overall Record, League Performance, Common Opponents, Head-to-Head, Previous Association Finishes, Association Strength, and Roster Strength.
         </div>
 
         {seedingNotice && (
@@ -80,114 +124,124 @@ export const SeedingTableView: React.FC<SeedingTableViewProps> = ({ onOpenTeamMo
         )}
       </div>
 
-      {/* Standardized OFSAA Pool Draw Matrix - Dynamically updates with inserted teams */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h3 className="text-xs font-black text-[#0b2341] uppercase tracking-wider">
-              Official OFSAA Draw Placement Matrix (Regulation 2.d)
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Preliminary round pools distribution. Dynamically reflects all seeded teams and schools:
-            </p>
+      {/* Dynamic Serpentine Pool Allocation Matrix */}
+      {!isBracketOnly && poolMatrixRows.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-black text-t-primary uppercase tracking-wider">
+                Pool Allocation Matrix ({poolLetters.length} Pools)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Live serpentine pool placement reflecting every seeded team.
+              </p>
+            </div>
+            {isAdmin && (
+              <span className="text-[11px] font-bold text-t-primary bg-t-accent-soft border border-t-accent/40 px-2.5 py-1 rounded-lg self-start">
+                Click any slot to edit team
+              </span>
+            )}
           </div>
-          {isAdmin && (
-            <span className="text-[11px] font-bold text-sky-800 bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-lg self-start">
-              Click any slot to configure team
-            </span>
-          )}
-        </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-center text-xs border border-slate-200 rounded-xl overflow-hidden">
-            <thead className="bg-[#0b2341] text-white font-extrabold uppercase text-[11px] border-b border-sky-400">
-              <tr>
-                <th className="py-2.5 px-3 border-r border-slate-700 bg-[#0b2341] text-sky-300 w-1/4">Pool A</th>
-                <th className="py-2.5 px-3 border-r border-slate-700 bg-[#0b2341] text-sky-300 w-1/4">Pool B</th>
-                <th className="py-2.5 px-3 border-r border-slate-700 bg-[#0b2341] text-sky-300 w-1/4">Pool C</th>
-                <th className="py-2.5 px-3 bg-[#0b2341] text-sky-300 w-1/4">Pool D</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 text-slate-700 text-xs">
-              {[
-                { tier: 'Tier 1', slots: ['A1', 'B1', 'C1', 'D1'], seeds: [1, 3, 2, 4] },
-                { tier: 'Tier 2', slots: ['A2', 'B2', 'C2', 'D2'], seeds: [6, 8, 5, 7] },
-                { tier: 'Tier 3', slots: ['A3', 'B3', 'C3', 'D3'], seeds: [11, 9, 12, 10] },
-                { tier: 'Tier 4', slots: ['A4', 'B4', 'C4', 'D4'], seeds: [16, 14, 15, 13] },
-                ...(tournament.format === '20-team'
-                  ? [{ tier: 'Tier 5', slots: ['A5', 'B5', 'C5', 'D5'], seeds: [20, 19, 18, 17] }]
-                  : []),
-              ].map((row, rowIdx) => (
-                <tr key={rowIdx} className={rowIdx % 2 === 0 ? 'bg-slate-50/40' : 'bg-white'}>
-                  {row.slots.map((slot, colIdx) => {
-                    const fallbackSeed = row.seeds[colIdx];
-                    const team =
-                      tournament.teams.find((t) => t.poolSlot === slot || t.id === slot) ||
-                      tournament.teams.find((t) => t.seed === fallbackSeed);
-                    const isRightBorder = colIdx < 3;
+          <div className="overflow-x-auto">
+            <table className="w-full text-center text-xs border border-slate-200 rounded-xl overflow-hidden min-w-[480px]">
+              <thead className="bg-t-primary text-t-primary-fg font-extrabold uppercase text-[11px] border-b border-t-accent">
+                <tr>
+                  {poolLetters.map((p, idx) => (
+                    <th
+                      key={p}
+                      className={`py-2.5 px-3 text-t-accent ${
+                        idx < poolLetters.length - 1 ? 'border-r border-white/15' : ''
+                      }`}
+                    >
+                      Pool {p}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 text-slate-700 text-xs">
+                {poolMatrixRows.map((row) => (
+                  <tr key={row.rowIdx} className={row.rowIdx % 2 === 0 ? 'bg-slate-50/40' : 'bg-white'}>
+                    {row.cells.map((team, colIdx) => {
+                      const isRightBorder = colIdx < poolLetters.length - 1;
+                      if (!team) {
+                        return (
+                          <td
+                            key={`empty-${colIdx}`}
+                            className={`p-3 text-slate-300 italic ${
+                              isRightBorder ? 'border-r border-slate-200' : ''
+                            }`}
+                          >
+                            —
+                          </td>
+                        );
+                      }
 
-                    return (
-                      <td
-                        key={slot}
-                        onClick={() => {
-                          if (isAdmin && team) onOpenTeamModal(team.id);
-                        }}
-                        className={`p-3 text-left align-top transition-colors ${
-                          isRightBorder ? 'border-r border-slate-200' : ''
-                        } ${isAdmin ? 'cursor-pointer hover:bg-sky-50/70' : ''}`}
-                      >
-                        <div className="flex items-start gap-2.5">
-                          <TeamLogo team={team} size="sm" className="mt-0.5 shrink-0" />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-mono font-black text-[#0b2341] text-xs bg-sky-100/90 text-sky-950 px-1.5 py-0.2 rounded border border-sky-300">
-                                {slot} • #{team?.seed || fallbackSeed}
+                      return (
+                        <td
+                          key={team.id}
+                          onClick={() => {
+                            if (isAdmin) onOpenTeamModal(team.id);
+                          }}
+                          className={`p-3 text-left align-top transition-colors ${
+                            isRightBorder ? 'border-r border-slate-200' : ''
+                          } ${isAdmin ? 'cursor-pointer hover:bg-t-accent-soft/70' : ''}`}
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <TeamLogo team={team} size="sm" className="mt-0.5 shrink-0" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-mono font-black text-t-primary text-xs bg-t-accent-soft px-1.5 py-0.2 rounded border border-t-accent/40">
+                                  {team.poolSlot} • #{team.seed}
+                                </span>
+                                {team.association && (
+                                  <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1 py-0.2 rounded border border-slate-200">
+                                    {team.association}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="font-bold text-slate-900 text-xs block truncate mt-1">
+                                {team.schoolName || team.name}
                               </span>
-                              {team?.association && (
-                                <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1 py-0.2 rounded border border-slate-200">
-                                  {team.association}
+                              {team.teamNickname && (
+                                <span className="text-[10px] text-slate-500 block truncate">
+                                  {team.teamNickname}
                                 </span>
                               )}
                             </div>
-                            <span className="font-bold text-slate-900 text-xs block truncate mt-1">
-                              {team?.schoolName || team?.name || `Seed ${fallbackSeed}`}
-                            </span>
-                            {team?.teamNickname && (
-                              <span className="text-[10px] text-slate-500 block truncate">
-                                {team.teamNickname}
-                              </span>
-                            )}
                           </div>
-                        </div>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Full Seeding List Table */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-        <div className="bg-[#0b2341] text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 border-b-2 border-sky-400">
+        <div className="bg-t-primary text-t-primary-fg px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 border-b-2 border-t-accent">
           <div className="flex items-center gap-3">
-            <h3 className="text-xs font-black uppercase tracking-wider text-white">
+            <h3 className="text-xs font-black uppercase tracking-wider">
               Tournament Seeds 1 – {tournament.teams.length}
             </h3>
             {isAdmin && (
               <button
                 onClick={() => onOpenTeamModal('new')}
-                className="px-2.5 py-1 bg-sky-500 hover:bg-sky-400 text-white rounded-lg font-bold text-xs flex items-center gap-1.5 transition-colors shadow-xs"
+                className="px-2.5 py-1 bg-t-accent text-t-accent-fg hover:opacity-90 rounded-lg font-bold text-xs flex items-center gap-1.5 transition-opacity shadow-xs"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 <span>+ Add Team</span>
               </button>
             )}
           </div>
-          <span className="text-xs text-sky-200">
-            {isAdmin ? 'Convenor Mode: Re-seed teams or edit school details below' : 'Official Seed Table'}
+          <span className="text-xs opacity-85">
+            {isAdmin
+              ? 'Convenor Mode: Re-seed teams or edit program details below'
+              : 'Official Seed Table'}
           </span>
         </div>
 
@@ -196,10 +250,10 @@ export const SeedingTableView: React.FC<SeedingTableViewProps> = ({ onOpenTeamMo
             <thead className="bg-slate-50 text-slate-500 font-bold uppercase text-[10px] tracking-wider border-b border-slate-200">
               <tr>
                 <th className="py-3 px-3 w-16 text-center">Seed</th>
-                <th className="py-3 px-3">School / Team</th>
-                <th className="py-3 px-3">Association</th>
-                <th className="py-3 px-3 text-center">Assigned Pool</th>
-                <th className="py-3 px-3 text-center">Pool Slot</th>
+                <th className="py-3 px-3">Team / Program</th>
+                <th className="py-3 px-3">Division / Region</th>
+                {!isBracketOnly && <th className="py-3 px-3 text-center">Pool</th>}
+                <th className="py-3 px-3 text-center">Slot</th>
                 <th className="py-3 px-3 text-center">Status</th>
                 {isAdmin && <th className="py-3 px-3 text-right">Action</th>}
               </tr>
@@ -209,17 +263,19 @@ export const SeedingTableView: React.FC<SeedingTableViewProps> = ({ onOpenTeamMo
                 const totalSeedCount = tournament.teams.length;
                 return (
                   <tr key={team.id} className="hover:bg-slate-50/80 transition-colors">
-                    {/* Seed # */}
                     <td className="py-3 px-3 text-center font-bold">
                       {isAdmin ? (
                         <select
                           value={team.seed}
                           onChange={(e) =>
-                            handleSeedChange(team.id, team.schoolName || team.name, Number(e.target.value))
+                            handleSeedChange(
+                              team.id,
+                              team.schoolName || team.name,
+                              Number(e.target.value)
+                            )
                           }
                           aria-label={`Change seed for ${team.schoolName || team.name}`}
-                          className="bg-[#0b2341] text-sky-300 font-mono text-xs font-extrabold px-1.5 py-1 rounded-lg border border-sky-400/50 cursor-pointer focus:ring-2 focus:ring-sky-400"
-                          title="Click to swap seed position with another team"
+                          className="bg-t-primary text-t-accent font-mono text-xs font-extrabold px-1.5 py-1 rounded-lg border border-t-accent/50 cursor-pointer focus:ring-2 focus:ring-sky-400"
                         >
                           {Array.from({ length: totalSeedCount }, (_, i) => i + 1).map((s) => (
                             <option key={s} value={s} className="bg-slate-900 text-white">
@@ -228,17 +284,15 @@ export const SeedingTableView: React.FC<SeedingTableViewProps> = ({ onOpenTeamMo
                           ))}
                         </select>
                       ) : (
-                        <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#0b2341] text-sky-300 font-mono text-xs font-extrabold">
+                        <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-t-primary text-t-accent font-mono text-xs font-extrabold">
                           #{team.seed}
                         </span>
                       )}
                     </td>
 
-                    {/* School Name & Logo */}
                     <td className="py-3 px-3">
                       <div className="flex items-center gap-3">
                         <TeamLogo team={team} size="md" />
-
                         <div>
                           <span className="font-bold text-slate-900 text-sm block">
                             {team.schoolName || team.name}
@@ -252,34 +306,35 @@ export const SeedingTableView: React.FC<SeedingTableViewProps> = ({ onOpenTeamMo
                       </div>
                     </td>
 
-                    {/* Association */}
                     <td className="py-3 px-3">
                       <span className="bg-slate-100 text-slate-700 font-bold text-[11px] px-2.5 py-1 rounded-md border border-slate-200">
-                        {team.association}
+                        {team.association || 'Open'}
                       </span>
                     </td>
 
-                    {/* Assigned Pool */}
-                    <td className="py-3 px-3 text-center font-bold text-[#0b2341]">
-                      <span className="inline-block bg-sky-50 text-sky-900 border border-sky-200 px-2.5 py-0.5 rounded font-bold">
-                        Pool {team.pool}
-                      </span>
-                    </td>
+                    {!isBracketOnly && (
+                      <td className="py-3 px-3 text-center font-bold text-t-primary">
+                        <span className="inline-block bg-t-accent-soft text-t-primary border border-t-accent/40 px-2.5 py-0.5 rounded font-bold">
+                          Pool {team.pool}
+                        </span>
+                      </td>
+                    )}
 
-                    {/* Pool Slot */}
                     <td className="py-3 px-3 text-center font-mono font-bold text-slate-700">
                       {team.poolSlot}
                     </td>
 
-                    {/* Status */}
                     <td className="py-3 px-3 text-center">
                       {isAdmin ? (
                         <button
                           type="button"
                           onClick={() =>
-                            handleToggleQualified(team.id, team.schoolName || team.name, team.isQualified)
+                            handleToggleQualified(
+                              team.id,
+                              team.schoolName || team.name,
+                              team.isQualified
+                            )
                           }
-                          title={team.isQualified ? 'Click to mark Pending' : 'Click to mark Confirmed'}
                           className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded border transition-colors ${
                             team.isQualified
                               ? 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border-emerald-200 font-bold'
@@ -311,12 +366,11 @@ export const SeedingTableView: React.FC<SeedingTableViewProps> = ({ onOpenTeamMo
                       )}
                     </td>
 
-                    {/* Admin Edit */}
                     {isAdmin && (
                       <td className="py-3 px-3 text-right">
                         <button
                           onClick={() => onOpenTeamModal(team.id)}
-                          className="px-2.5 py-1 text-xs font-bold text-sky-900 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg inline-flex items-center gap-1 transition-colors"
+                          className="px-2.5 py-1 text-xs font-bold text-t-primary bg-t-accent-soft hover:opacity-85 border border-t-accent/40 rounded-lg inline-flex items-center gap-1 transition-opacity"
                         >
                           <Edit3 className="w-3 h-3 text-sky-600" />
                           <span>Edit Team</span>

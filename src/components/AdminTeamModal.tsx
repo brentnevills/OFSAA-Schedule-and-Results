@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useTournament, extractSaveErrorMessage } from '../context/TournamentContext';
-import { ONTARIO_ASSOCIATIONS, TEAM_COLOR_PALETTES } from '../data/defaultData';
+import { DEFAULT_ASSOCIATIONS, TEAM_COLOR_PALETTES } from '../data/defaultData';
 import { TeamLogo } from './TeamLogo';
 import {
   X,
@@ -17,7 +17,7 @@ import {
   Loader2,
   Image as ImageIcon,
 } from 'lucide-react';
-import { getPoolAndSlotForSeed } from '../utils/ofsaaTiebreaker';
+import { getPoolAndSlotForSeed } from '../utils/tiebreakerEngine';
 
 interface AdminTeamModalProps {
   teamId: string | null;
@@ -74,7 +74,11 @@ async function compressLogoFile(file: File): Promise<string> {
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new window.Image();
     image.onerror = () =>
-      reject(new Error('Could not decode this image file. Please try a PNG, JPG, GIF, WebP, or SVG file.'));
+      reject(
+        new Error(
+          'Could not decode this image file. Please try a PNG, JPG, GIF, WebP, or SVG file.'
+        )
+      );
     image.onload = () => resolve(image);
     image.src = rawDataUrl;
   });
@@ -103,9 +107,7 @@ async function compressLogoFile(file: File): Promise<string> {
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Browser canvas unavailable for logo resizing.');
-    }
+    if (!ctx) throw new Error('Browser canvas unavailable for logo resizing.');
 
     ctx.clearRect(0, 0, width, height);
     ctx.drawImage(img, 0, 0, width, height);
@@ -114,20 +116,14 @@ async function compressLogoFile(file: File): Promise<string> {
       const webpUrl = canvas.toDataURL('image/webp', q);
       if (webpUrl.startsWith('data:image/webp')) {
         bestCandidate = webpUrl;
-        if (webpUrl.length <= targetBytesLimit) {
-          return webpUrl;
-        }
+        if (webpUrl.length <= targetBytesLimit) return webpUrl;
       }
     }
 
-    // Fallback when browser does not support WebP canvas encoding (e.g., older Safari)
     const pngUrl = canvas.toDataURL('image/png');
     bestCandidate = pngUrl;
-    if (pngUrl.length <= targetBytesLimit) {
-      return pngUrl;
-    }
+    if (pngUrl.length <= targetBytesLimit) return pngUrl;
 
-    // Compact JPEG fallback with white background if PNG is still oversized
     const jpegCanvas = document.createElement('canvas');
     jpegCanvas.width = width;
     jpegCanvas.height = height;
@@ -137,12 +133,8 @@ async function compressLogoFile(file: File): Promise<string> {
       jCtx.fillRect(0, 0, width, height);
       jCtx.drawImage(img, 0, 0, width, height);
       const jpegUrl = jpegCanvas.toDataURL('image/jpeg', 0.72);
-      if (jpegUrl.length < bestCandidate.length) {
-        bestCandidate = jpegUrl;
-      }
-      if (jpegUrl.length <= targetBytesLimit) {
-        return jpegUrl;
-      }
+      if (jpegUrl.length < bestCandidate.length) bestCandidate = jpegUrl;
+      if (jpegUrl.length <= targetBytesLimit) return jpegUrl;
     }
   }
 
@@ -153,8 +145,20 @@ async function compressLogoFile(file: File): Promise<string> {
   return bestCandidate;
 }
 
-export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose, onSaved }) => {
-  const { teamsMap, saveTeamWithSeed, addTeam, removeTeam, tournament } = useTournament();
+export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
+  teamId,
+  onClose,
+  onSaved,
+}) => {
+  const {
+    teamsMap,
+    saveTeamWithSeed,
+    addTeam,
+    addCustomTeam,
+    removeTeam,
+    deleteTeamById,
+    tournament,
+  } = useTournament();
 
   const isNewTeam = teamId === 'new';
   const team = teamId && !isNewTeam ? teamsMap.get(teamId) : null;
@@ -162,7 +166,7 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
   const [seed, setSeed] = useState<number>(1);
   const [schoolName, setSchoolName] = useState('');
   const [teamNickname, setTeamNickname] = useState('');
-  const [association, setAssociation] = useState('SWOSSAA');
+  const [association, setAssociation] = useState('Open Division');
   const [logoUrl, setLogoUrl] = useState('');
   const [accentColor, setAccentColor] = useState('#0b2341');
   const [isQualified, setIsQualified] = useState(true);
@@ -174,14 +178,13 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
   const [imageLoadStatus, setImageLoadStatus] = useState<'idle' | 'loaded' | 'error'>('idle');
 
   const [isSaving, setIsSaving] = useState(false);
-  const [confirmResetSlot, setConfirmResetSlot] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<'reset' | 'delete' | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Collect all known associations (default OFSAA + any previously typed custom affiliations)
   const allKnownAssociations = useMemo(() => {
-    const list = [...ONTARIO_ASSOCIATIONS];
+    const list = [...DEFAULT_ASSOCIATIONS];
     tournament.teams.forEach((t) => {
       if (t.association && t.association.trim() && !list.includes(t.association.trim())) {
         list.push(t.association.trim());
@@ -190,6 +193,13 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
     return list;
   }, [tournament.teams]);
 
+  const totalSeedCount = Math.max(2, tournament.teams.length);
+  const poolCount = tournament.structureConfig?.poolCount || 4;
+  const curFormatMode = tournament.structureConfig?.formatMode || tournament.format;
+  const isBracketOnly =
+    curFormatMode === 'bracket_only' || curFormatMode === 'double_elimination';
+  const isPowerPool = curFormatMode === 'power_pools_bracket';
+
   useEffect(() => {
     if (teamId && !isNewTeam) {
       const currentTeam = teamsMap.get(teamId);
@@ -197,19 +207,19 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
         setSeed(currentTeam.seed);
         setSchoolName(currentTeam.schoolName || currentTeam.name || '');
         setTeamNickname(currentTeam.teamNickname || '');
-        setAssociation(currentTeam.association || 'SWOSSAA');
+        setAssociation(currentTeam.association || 'Open Division');
         setLogoUrl(currentTeam.logoUrl || '');
-        setAccentColor(currentTeam.accentColor || '#0b2341');
+        setAccentColor(currentTeam.accentColor || tournament.theme?.primary || '#0b2341');
         setIsQualified(currentTeam.isQualified !== false);
       }
     } else if (isNewTeam) {
       const unassigned = tournament.teams.find((t) => !t.isQualified);
-      setSeed(unassigned ? unassigned.seed : 1);
+      setSeed(unassigned ? unassigned.seed : totalSeedCount + 1);
       setSchoolName('');
       setTeamNickname('');
-      setAssociation('SWOSSAA');
+      setAssociation('Open Division');
       setLogoUrl('');
-      setAccentColor('#0b2341');
+      setAccentColor(tournament.theme?.primary || '#0b2341');
       setIsQualified(true);
     }
     setHasTouchedQualified(false);
@@ -217,16 +227,20 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
     setIsProcessingLogo(false);
     setLogoError(null);
     setImageLoadStatus('idle');
-    setConfirmResetSlot(false);
+    setConfirmAction(null);
     setSaveError(null);
     setIsSaving(false);
   }, [teamId, isNewTeam]);
 
   if (!team && !isNewTeam) return null;
 
-  const totalSeedCount = tournament.format === '20-team' ? 20 : 16;
-  const availableSeeds = Array.from({ length: totalSeedCount }, (_, i) => i + 1);
-  const currentSlotInfo = getPoolAndSlotForSeed(seed, tournament.format);
+  const availableSeeds = Array.from(
+    { length: isNewTeam ? totalSeedCount + 1 : totalSeedCount },
+    (_, i) => i + 1
+  );
+  const currentSlotInfo = isBracketOnly
+    ? { pool: 'DRAW', slot: `#${seed}` }
+    : getPoolAndSlotForSeed(seed, Math.max(seed, totalSeedCount), poolCount, isPowerPool);
 
   const swappedTeam =
     team && seed !== team.seed
@@ -249,7 +263,6 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    // Reset input immediately so picking the exact same file again triggers onChange
     e.target.value = '';
     if (!file) return;
 
@@ -277,15 +290,11 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
 
     const trimmedSchool = schoolName.trim();
     if (!trimmedSchool) {
-      setSaveError('Please enter a School Name before saving.');
+      setSaveError('Please enter a Team / School Name before saving.');
       return;
     }
 
-    const trimmedAssociation = association.trim();
-    if (!trimmedAssociation) {
-      setSaveError('Please enter or select an Association / Affiliation.');
-      return;
-    }
+    const trimmedAssociation = association.trim() || 'Open Division';
 
     const normalizedLogo = normalizeLogoUrl(logoUrl);
     if (
@@ -296,9 +305,7 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
       !normalizedLogo.startsWith('/') &&
       !normalizedLogo.startsWith('./')
     ) {
-      setSaveError(
-        'Logo URL must start with https://, http://, or be an uploaded image file.'
-      );
+      setSaveError('Logo URL must start with https://, http://, or be an uploaded image.');
       return;
     }
 
@@ -309,18 +316,32 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
     setIsSaving(true);
     try {
       if (isNewTeam) {
-        await addTeam({
-          schoolName: trimmedSchool,
-          teamNickname: teamNickname.trim(),
-          association: trimmedAssociation,
-          seed,
-          logoUrl: normalizedLogo,
-          accentColor,
-          isQualified,
-        });
-        onSaved?.(
-          `Added ${trimmedSchool} at Seed #${seed} (${isQualified ? 'Confirmed' : 'Pending TBD'}).`
-        );
+        if (seed > totalSeedCount) {
+          await addCustomTeam({
+            schoolName: trimmedSchool,
+            teamNickname: teamNickname.trim(),
+            association: trimmedAssociation,
+            logoUrl: normalizedLogo,
+            accentColor,
+            isQualified,
+          });
+          onSaved?.(`Added ${trimmedSchool} as new Seed #${seed}.`);
+        } else {
+          await addTeam({
+            schoolName: trimmedSchool,
+            teamNickname: teamNickname.trim(),
+            association: trimmedAssociation,
+            seed,
+            logoUrl: normalizedLogo,
+            accentColor,
+            isQualified,
+          });
+          onSaved?.(
+            `Added ${trimmedSchool} at Seed #${seed} (${
+              isQualified ? 'Confirmed' : 'Pending TBD'
+            }).`
+          );
+        }
       } else if (team) {
         await saveTeamWithSeed(
           team.id,
@@ -354,7 +375,22 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
     setIsSaving(true);
     try {
       await removeTeam(team.id);
-      onSaved?.(`Reset Seed #${team.seed} (${team.poolSlot}) back to Qualifier ${team.seed} (TBD).`);
+      onSaved?.(`Reset Seed #${team.seed} (${team.poolSlot}) back to TBD.`);
+      onClose();
+    } catch (err) {
+      setSaveError(extractSaveErrorMessage(err));
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDeleteTeam = async () => {
+    if (!team || isSaving) return;
+    setSaveError(null);
+    setIsSaving(true);
+    try {
+      await deleteTeamById(team.id);
+      onSaved?.(`Removed ${team.schoolName || team.name} from tournament roster.`);
       onClose();
     } catch (err) {
       setSaveError(extractSaveErrorMessage(err));
@@ -364,31 +400,31 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
   };
 
   const isUploadedDataLogo = logoUrl.startsWith('data:image');
-  const uploadedLogoKb = isUploadedDataLogo
-    ? Math.max(1, Math.round(logoUrl.length / 1024))
-    : 0;
+  const uploadedLogoKb = isUploadedDataLogo ? Math.max(1, Math.round(logoUrl.length / 1024)) : 0;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
       <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden flex flex-col max-h-[92vh] text-slate-800">
         {/* Modal Header */}
-        <div className="bg-[#0b2341] text-white px-6 py-4 flex items-center justify-between border-b-2 border-sky-400">
+        <div className="bg-t-primary text-t-primary-fg px-6 py-4 flex items-center justify-between border-b-2 border-t-accent">
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider bg-sky-400/20 text-sky-200 border border-sky-400/40 px-2 py-0.5 rounded">
+              <span className="text-[10px] font-bold uppercase tracking-wider bg-white/15 text-t-accent border border-t-accent/40 px-2 py-0.5 rounded">
                 Seed #{seed} • {currentSlotInfo.slot}
               </span>
-              <span className="text-xs text-sky-200">Pool {currentSlotInfo.pool}</span>
+              {!isBracketOnly && (
+                <span className="text-xs opacity-85">Pool {currentSlotInfo.pool}</span>
+              )}
             </div>
-            <h3 className="text-lg font-extrabold text-white mt-1">
-              {isNewTeam ? 'Add Tournament Team' : 'Configure Team & Seeding'}
+            <h3 className="text-lg font-extrabold mt-1">
+              {isNewTeam ? 'Add Tournament Team' : 'Edit Team & Seeding'}
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={isSaving}
-            className="text-slate-300 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors disabled:opacity-50"
+            className="opacity-75 hover:opacity-100 p-1 rounded-lg hover:bg-white/10 transition-colors disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </button>
@@ -427,7 +463,7 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
                 {schoolName || `Seed #${seed} (TBD)`} {teamNickname}
               </div>
               <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
-                <span>{association || 'Association'}</span>
+                <span>{association || 'Division'}</span>
                 <span>•</span>
                 <span>
                   Seed #{seed} ({currentSlotInfo.slot})
@@ -436,15 +472,17 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
             </div>
           </div>
 
-          {/* Championship Seed # Selector */}
-          <div className="bg-sky-50 border border-sky-200 p-3.5 rounded-xl space-y-2">
+          {/* Seed Selector */}
+          <div className="bg-t-accent-soft border border-t-accent/40 p-3.5 rounded-xl space-y-2">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-[#0b2341] flex items-center gap-1.5">
+              <label className="text-xs font-bold text-t-primary flex items-center gap-1.5">
                 <Award className="w-4 h-4 text-sky-600" />
-                <span>Championship Seed # (1 - {totalSeedCount})</span>
+                <span>Tournament Seed #</span>
               </label>
-              <span className="text-[11px] font-bold text-sky-800 bg-white border border-sky-300 px-2 py-0.5 rounded">
-                Pool {currentSlotInfo.pool} • Slot {currentSlotInfo.slot}
+              <span className="text-[11px] font-bold text-t-primary bg-white border border-t-accent/40 px-2 py-0.5 rounded">
+                {isBracketOnly
+                  ? `Bracket #${seed}`
+                  : `Pool ${currentSlotInfo.pool} • Slot ${currentSlotInfo.slot}`}
               </span>
             </div>
 
@@ -454,13 +492,20 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
               className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
             >
               {availableSeeds.map((s) => {
+                if (isNewTeam && s > totalSeedCount) {
+                  return (
+                    <option key={s} value={s}>
+                      Seed #{s} — + Append New Team Slot
+                    </option>
+                  );
+                }
                 const other = tournament.teams.find((t) => t.seed === s && t.id !== team?.id);
                 const otherLabel = other
                   ? other.isQualified
                     ? other.schoolName
                     : other.schoolName && !isPlaceholderTeamName(other.schoolName)
                     ? `${other.schoolName} (Pending)`
-                    : `Qualifier ${s}`
+                    : `Open Slot ${s}`
                   : '';
                 return (
                   <option key={s} value={s}>
@@ -474,9 +519,7 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
               <div className="flex items-start gap-1.5 text-[11px] text-sky-900 bg-white/70 p-2 rounded-lg border border-sky-200">
                 <AlertCircle className="w-3.5 h-3.5 text-sky-700 shrink-0 mt-0.5" />
                 <span>
-                  Changing seed to <strong>#{seed}</strong> will swap draw positions with{' '}
-                  <strong>{swappedTeam.schoolName || swappedTeam.name}</strong> (who will take Seed #
-                  {team?.seed}).
+                  Swaps draw positions with <strong>{swappedTeam.schoolName || swappedTeam.name}</strong> (moves to Seed #{team?.seed}).
                 </span>
               </div>
             )}
@@ -485,30 +528,30 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
               <div className="flex items-start gap-1.5 text-[11px] text-amber-900 bg-amber-50 p-2 rounded-lg border border-amber-200">
                 <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
                 <span>
-                  Seed #{seed} currently holds <strong>{occupiedNewTarget.schoolName}</strong>.{' '}
+                  Seed #{seed} holds <strong>{occupiedNewTarget.schoolName}</strong>.{' '}
                   {hasOpenPlaceholder
-                    ? 'Saving will move them to an open TBD seed slot.'
-                    : 'All seed slots are full, so saving will replace that entry.'}
+                    ? 'Saving moves them to an open TBD slot.'
+                    : 'Choose "+ Append New Team Slot" above to add without replacing.'}
                 </span>
               </div>
             )}
           </div>
 
-          {/* School Name */}
+          {/* Team Name */}
           <div>
             <label className="text-xs font-bold text-slate-700 block mb-1">
-              School Name *
+              Team / School / Club Name *
             </label>
             <input
               type="text"
               value={schoolName}
               onChange={(e) => handleSchoolNameChange(e.target.value)}
-              placeholder="e.g. Ursuline College Chatham"
+              placeholder="e.g. Northview Collegiate"
               className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white transition"
             />
           </div>
 
-          {/* Prominent Qualification Confirmation Toggle */}
+          {/* Confirmation Toggle */}
           <div
             className={`p-3.5 rounded-xl border transition-colors ${
               isQualified
@@ -527,19 +570,19 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
                 className="w-4 h-4 mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300"
               />
               <div className="flex-1">
-                <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
-                  <span>School has officially confirmed qualification</span>
+                <div className="text-xs font-bold text-slate-900">
+                  Team is Confirmed / Active in Draw
                 </div>
                 <p className="text-[11px] text-slate-600 mt-0.5">
                   {isQualified
-                    ? 'Shown as Confirmed in standings, seeding tables, and championship progress count.'
-                    : 'Shown as Pending (TBD) until qualification is confirmed.'}
+                    ? 'Shown as Confirmed in standings, seeding tables, and progress counts.'
+                    : 'Shown as Pending (TBD) until finalized.'}
                 </p>
               </div>
             </label>
           </div>
 
-          {/* Team Nickname / Mascot */}
+          {/* Nickname */}
           <div>
             <label className="text-xs font-bold text-slate-700 block mb-1">
               Team Nickname / Mascot (Optional)
@@ -548,65 +591,57 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
               type="text"
               value={teamNickname}
               onChange={(e) => setTeamNickname(e.target.value)}
-              placeholder="e.g. Lancers, Crusaders, Saints"
+              placeholder="e.g. Falcons, Storm, Knights"
               className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white transition"
             />
           </div>
 
-          {/* Association / Affiliation */}
+          {/* Division / Affiliation */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-slate-700 block">
-                Association / Affiliation *
+                Division / Region / League
               </label>
               <span className="text-[11px] text-slate-400">Select preset or type custom</span>
             </div>
 
-            <div className="relative">
-              <input
-                type="text"
-                list="association-presets"
-                value={association}
-                onChange={(e) => setAssociation(e.target.value)}
-                placeholder="Type or select affiliation (e.g. SWOSSAA, CISAA, Independent)"
-                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white transition"
-              />
-              <datalist id="association-presets">
-                {allKnownAssociations.map((assoc) => (
-                  <option key={assoc} value={assoc} />
-                ))}
-              </datalist>
-            </div>
+            <input
+              type="text"
+              list="association-presets"
+              value={association}
+              onChange={(e) => setAssociation(e.target.value)}
+              placeholder="Type division, region, or conference"
+              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white transition"
+            />
+            <datalist id="association-presets">
+              {allKnownAssociations.map((assoc) => (
+                <option key={assoc} value={assoc} />
+              ))}
+            </datalist>
 
-            {/* Quick-select chips */}
-            <div className="pt-1">
-              <span className="text-[10px] font-semibold text-slate-400 block mb-1">
-                Quick-Select Common Associations:
-              </span>
-              <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto p-1.5 bg-slate-50 rounded-lg border border-slate-200">
-                {allKnownAssociations.map((assoc) => (
-                  <button
-                    type="button"
-                    key={assoc}
-                    onClick={() => setAssociation(assoc)}
-                    className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all ${
-                      association.trim().toUpperCase() === assoc.toUpperCase()
-                        ? 'bg-[#0b2341] text-sky-300 ring-1 ring-sky-400 shadow-2xs'
-                        : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    {assoc}
-                  </button>
-                ))}
-              </div>
+            <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto p-1.5 bg-slate-50 rounded-lg border border-slate-200">
+              {allKnownAssociations.map((assoc) => (
+                <button
+                  type="button"
+                  key={assoc}
+                  onClick={() => setAssociation(assoc)}
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all ${
+                    association.trim().toUpperCase() === assoc.toUpperCase()
+                      ? 'bg-t-primary text-t-accent ring-1 ring-t-accent shadow-2xs'
+                      : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
+                  }`}
+                >
+                  {assoc}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Easy Team Logo Insertion */}
+          {/* Logo Upload / URL */}
           <div className="space-y-2.5 pt-1 border-t border-slate-200">
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-slate-800 block">
-                Team Logo (Image Upload or Web URL)
+                Team Logo (Upload or Image URL)
               </label>
               {logoUrl && (
                 <button
@@ -625,7 +660,6 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
               )}
             </div>
 
-            {/* Upload Box */}
             <label
               className={`flex items-center justify-center gap-2.5 p-3 rounded-xl border-2 border-dashed text-xs font-bold cursor-pointer transition-colors shadow-2xs ${
                 isProcessingLogo
@@ -641,7 +675,7 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
               ) : (
                 <>
                   <Upload className="w-4 h-4 text-sky-600" />
-                  <span>Click to Upload School Logo Image (PNG, JPG, WebP, SVG)</span>
+                  <span>Click to Upload Team Logo (PNG, JPG, WebP, SVG)</span>
                 </>
               )}
               <input
@@ -658,9 +692,8 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
               <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-800">
                 <span className="flex items-center gap-1.5">
                   <ImageIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>Uploaded logo ready &amp; optimized (~{uploadedLogoKb} KB)</span>
+                  <span>Uploaded logo ready (~{uploadedLogoKb} KB)</span>
                 </span>
-                <span className="text-[10px] text-emerald-700 font-bold">Preview shown above</span>
               </div>
             )}
 
@@ -671,7 +704,6 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
               </div>
             )}
 
-            {/* Direct Image URL input (type="text" avoids silent native browser blocks) */}
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
                 <Globe className="w-4 h-4" />
@@ -684,11 +716,7 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
                   setDidTouchLogo(true);
                   setLogoUrl(e.target.value);
                 }}
-                placeholder={
-                  isUploadedDataLogo
-                    ? 'Uploaded image active — paste a web URL here to replace it'
-                    : 'Or paste direct image web link (e.g. https://.../logo.png)'
-                }
+                placeholder="Or paste direct image URL (https://.../logo.png)"
                 className="w-full bg-slate-50 border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white transition"
               />
             </div>
@@ -696,20 +724,17 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
             {!isUploadedDataLogo && logoUrl.trim() && imageLoadStatus === 'error' && (
               <div className="flex items-start gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
                 <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                <span>
-                  Preview could not load this URL yet. Ensure it points directly to an image file
-                  (.png, .jpg, .svg, .webp) or upload the image file above.
-                </span>
+                <span>Could not load URL preview. Ensure link points directly to an image file.</span>
               </div>
             )}
           </div>
 
-          {/* Athletic Color Selection */}
+          {/* Team Color */}
           <div className="space-y-2 pt-2 border-t border-slate-200">
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                 <Palette className="w-4 h-4 text-slate-500" />
-                <span>Primary Athletic Color</span>
+                <span>Team Color</span>
               </label>
               <div className="flex items-center gap-2">
                 <input
@@ -718,11 +743,12 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
                   onChange={(e) => setAccentColor(e.target.value)}
                   className="w-7 h-7 rounded border border-slate-300 bg-transparent cursor-pointer"
                 />
-                <span className="text-xs font-mono text-slate-600 font-semibold">{accentColor}</span>
+                <span className="text-xs font-mono text-slate-600 font-semibold">
+                  {accentColor}
+                </span>
               </div>
             </div>
 
-            {/* Preset Color Swatches */}
             <div className="grid grid-cols-6 gap-2 pt-1">
               {TEAM_COLOR_PALETTES.map((palette) => (
                 <button
@@ -748,22 +774,26 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
             </div>
           )}
 
-          {/* Modal Footer Actions */}
+          {/* Footer Actions */}
           <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
             {!isNewTeam && team ? (
-              confirmResetSlot ? (
+              confirmAction ? (
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={handleResetSlot}
+                    onClick={confirmAction === 'reset' ? handleResetSlot : handleDeleteTeam}
                     disabled={isSaving}
                     className="text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white transition-colors disabled:opacity-50"
                   >
-                    {isSaving ? 'Resetting...' : 'Confirm Reset to TBD'}
+                    {isSaving
+                      ? 'Working...'
+                      : confirmAction === 'reset'
+                      ? 'Confirm Reset to TBD'
+                      : 'Confirm Delete Team'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setConfirmResetSlot(false)}
+                    onClick={() => setConfirmAction(null)}
                     disabled={isSaving}
                     className="text-[11px] font-semibold px-2 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100"
                   >
@@ -771,16 +801,28 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
                   </button>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmResetSlot(true)}
-                  disabled={isSaving}
-                  className="text-xs font-semibold text-slate-500 hover:text-rose-700 px-2.5 py-1.5 rounded-lg hover:bg-rose-50 flex items-center gap-1 transition-colors disabled:opacity-50"
-                  title="Clear school details and reset slot to TBD"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset Slot</span>
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmAction('reset')}
+                    disabled={isSaving}
+                    className="text-xs font-semibold text-slate-500 hover:text-amber-700 px-2 py-1.5 rounded-lg hover:bg-amber-50 flex items-center gap-1 transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset TBD</span>
+                  </button>
+                  {tournament.teams.length > 2 && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmAction('delete')}
+                      disabled={isSaving}
+                      className="text-xs font-semibold text-slate-500 hover:text-rose-700 px-2 py-1.5 rounded-lg hover:bg-rose-50 flex items-center gap-1 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete</span>
+                    </button>
+                  )}
+                </div>
               )
             ) : (
               <span />
@@ -798,17 +840,17 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({ teamId, onClose,
               <button
                 type="submit"
                 disabled={isSaving || isProcessingLogo}
-                className="text-xs font-bold text-white px-5 py-2.5 rounded-lg bg-[#0b2341] hover:bg-[#163a66] shadow-sm flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                className="text-xs font-bold bg-t-primary hover-bg-t-primary-dark text-t-primary-fg px-5 py-2.5 rounded-lg shadow-sm flex items-center gap-1.5 transition-colors disabled:opacity-50"
               >
-                <Check className="w-4 h-4 text-sky-400" />
+                <Check className="w-4 h-4 text-t-accent" />
                 <span>
                   {isProcessingLogo
-                    ? 'Optimizing Logo...'
+                    ? 'Optimizing...'
                     : isSaving
                     ? 'Saving...'
                     : isNewTeam
-                    ? 'Add Team to Draw'
-                    : 'Save Team & Seeding'}
+                    ? 'Add Team'
+                    : 'Save Team'}
                 </span>
               </button>
             </div>

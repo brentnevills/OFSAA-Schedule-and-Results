@@ -15,7 +15,7 @@ import {
   Plus,
   Minus,
 } from 'lucide-react';
-import { calculateSetsAndPoints } from '../utils/ofsaaTiebreaker';
+import { calculateSetsAndPoints } from '../utils/tiebreakerEngine';
 
 interface AdminScoreModalProps {
   match: Match | null;
@@ -30,36 +30,58 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
 }) => {
   const { resetMatchScore, updateMatch, teamsMap, tournament } = useTournament();
 
+  const dayOptions =
+    tournament.dayLabels && tournament.dayLabels.length > 0
+      ? tournament.dayLabels
+      : [
+          { day: 1, label: 'Day 1 - Pool Play', shortLabel: 'Day 1' },
+          { day: 2, label: 'Day 2 - Pool & Playoffs', shortLabel: 'Day 2' },
+          { day: 3, label: 'Day 3 - Finals', shortLabel: 'Day 3' },
+        ];
+
+  const [bestOf, setBestOf] = useState<3 | 5>(3);
   const [sets, setSets] = useState<SetScore[]>([]);
   const [matchNotes, setMatchNotes] = useState<string>('');
   const [court, setCourt] = useState<string>('');
-  const [matchDay, setMatchDay] = useState<1 | 2 | 3>(1);
-  const [matchDayLabel, setMatchDayLabel] = useState<string>('Day 1 - Thursday');
+  const [matchDay, setMatchDay] = useState<number>(1);
+  const [matchDayLabel, setMatchDayLabel] = useState<string>(dayOptions[0]?.label || 'Day 1');
   const [matchTime, setMatchTime] = useState<string>('9:00 AM');
+  const [team1Id, setTeam1Id] = useState<string>('');
+  const [team2Id, setTeam2Id] = useState<string>('');
   const [showDetails, setShowDetails] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
+  const buildSetsForBestOf = (targetBestOf: 3 | 5, existing: SetScore[]): SetScore[] => {
+    const totalPossibleSets = targetBestOf === 3 ? 3 : 5;
+    const fullSets: SetScore[] = [];
+    for (let i = 1; i <= totalPossibleSets; i++) {
+      const found = existing.find((s) => s.setNumber === i) || existing[i - 1];
+      fullSets.push(
+        found
+          ? { setNumber: i, team1Score: found.team1Score || 0, team2Score: found.team2Score || 0 }
+          : { setNumber: i, team1Score: 0, team2Score: 0 }
+      );
+    }
+    return fullSets;
+  };
+
   useEffect(() => {
     if (match) {
-      const totalPossibleSets = match.bestOf === 3 ? 3 : 5;
+      const initialBestOf: 3 | 5 = match.bestOf === 5 ? 5 : 3;
+      setBestOf(initialBestOf);
       const existing = (match.sets || []).map((s) => ({ ...s }));
-      const fullSets: SetScore[] = [];
-      for (let i = 1; i <= totalPossibleSets; i++) {
-        const found = existing.find((s) => s.setNumber === i) || existing[i - 1];
-        fullSets.push(
-          found
-            ? { setNumber: i, team1Score: found.team1Score || 0, team2Score: found.team2Score || 0 }
-            : { setNumber: i, team1Score: 0, team2Score: 0 }
-        );
-      }
-      setSets(fullSets);
+      setSets(buildSetsForBestOf(initialBestOf, existing));
       setMatchNotes(match.notes || '');
       setCourt(match.court || '');
-      setMatchDay((match.day || 1) as 1 | 2 | 3);
-      setMatchDayLabel(match.dayLabel || 'Day 1 - Thursday');
+      const d = match.day || 1;
+      setMatchDay(d);
+      const matchedDay = dayOptions.find((item) => item.day === d);
+      setMatchDayLabel(match.dayLabel || matchedDay?.label || `Day ${d}`);
       setMatchTime(match.time || '9:00 AM');
+      setTeam1Id(match.team1Id);
+      setTeam2Id(match.team2Id);
       setShowDetails(false);
       setConfirmReset(false);
       setValidationError(null);
@@ -69,13 +91,18 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
 
   if (!match) return null;
 
-  const team1 = teamsMap.get(match.team1Id);
-  const team2 = teamsMap.get(match.team2Id);
+  const handleChangeBestOf = (nextBestOf: 3 | 5) => {
+    setBestOf(nextBestOf);
+    setSets((prev) => buildSetsForBestOf(nextBestOf, prev));
+  };
+
+  const team1 = teamsMap.get(team1Id || match.team1Id);
+  const team2 = teamsMap.get(team2Id || match.team2Id);
 
   const t1DisplayName =
-    team1?.schoolName || team1?.name || match.team1Placeholder || `Seed #${match.team1Id}`;
+    team1?.schoolName || team1?.name || match.team1Placeholder || team1Id || `Seed #${match.team1Id}`;
   const t2DisplayName =
-    team2?.schoolName || team2?.name || match.team2Placeholder || `Seed #${match.team2Id}`;
+    team2?.schoolName || team2?.name || match.team2Placeholder || team2Id || `Seed #${match.team2Id}`;
 
   const setScoreValue = (index: number, team: 'team1' | 'team2', num: number) => {
     const clamped = Math.max(0, Math.min(99, num));
@@ -104,9 +131,15 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
 
   // Preview sets calculation
   const validSets = sets.filter((s) => s.team1Score > 0 || s.team2Score > 0);
-  const previewMatch = { ...match, sets: validSets };
+  const previewMatch: Match = {
+    ...match,
+    team1Id: team1Id || match.team1Id,
+    team2Id: team2Id || match.team2Id,
+    bestOf,
+    sets: validSets,
+  };
   const calc = calculateSetsAndPoints(previewMatch);
-  const setsNeeded = match.bestOf === 3 ? 2 : 3;
+  const setsNeeded = bestOf === 3 ? 2 : 3;
   const isCompleted = calc.team1Sets >= setsNeeded || calc.team2Sets >= setsNeeded;
 
   const handleSave = async (e?: React.FormEvent) => {
@@ -125,6 +158,9 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
     setIsSaving(true);
 
     const matchUpdates: Partial<Match> = {
+      bestOf,
+      team1Id: team1Id || match.team1Id,
+      team2Id: team2Id || match.team2Id,
       court: court.trim() || match.court,
       notes: matchNotes.trim(),
       day: matchDay,
@@ -178,6 +214,17 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
     }
   };
 
+  const stageLabel = match.pool
+    ? `${match.stage === 'repool' ? 'Re-Pool' : 'Pool'} ${match.pool}`
+    : match.name || match.roundName || 'Playoff';
+
+  const venueOptions =
+    tournament.venues && tournament.venues.length > 0
+      ? tournament.venues
+      : ['Court 1', 'Court 2', 'Court 3', 'Court 4'];
+
+  const sortedTeams = [...tournament.teams].sort((a, b) => a.seed - b.seed);
+
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
       <form
@@ -185,17 +232,17 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
         className="bg-white border border-slate-200 rounded-t-2xl sm:rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden flex flex-col max-h-[94vh] text-slate-800"
       >
         {/* Sticky Header */}
-        <div className="bg-[#0b2341] text-white px-4 sm:px-6 py-3.5 flex items-center justify-between border-b-2 border-sky-400 shrink-0">
+        <div className="bg-t-primary text-t-primary-fg px-4 sm:px-6 py-3.5 flex items-center justify-between border-b-2 border-t-accent shrink-0">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[10px] font-bold uppercase tracking-wider bg-sky-400/20 text-sky-200 border border-sky-400/40 px-2 py-0.5 rounded">
-                {match.pool ? `Pool ${match.pool}` : match.name || 'Playoff'}
+              <span className="text-[10px] font-bold uppercase tracking-wider bg-white/15 text-t-accent border border-t-accent/40 px-2 py-0.5 rounded">
+                {stageLabel}
               </span>
-              <span className="text-[11px] text-sky-200 truncate">
-                {court || match.court || 'Gym 1'} • {matchTime}
+              <span className="text-[11px] opacity-85 truncate">
+                {court || match.court || 'Court 1'} • {matchTime}
               </span>
             </div>
-            <h3 className="text-base sm:text-lg font-extrabold text-white mt-0.5">
+            <h3 className="text-base sm:text-lg font-extrabold mt-0.5">
               Match Scorekeeper
             </h3>
           </div>
@@ -203,7 +250,7 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
             type="button"
             onClick={onClose}
             disabled={isSaving}
-            className="text-slate-300 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors shrink-0"
+            className="opacity-80 hover:opacity-100 p-1.5 rounded-lg hover:bg-white/10 transition-colors shrink-0"
             aria-label="Close scorekeeper"
           >
             <X className="w-5 h-5" />
@@ -218,8 +265,8 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
             <div className="col-span-3 flex items-center gap-2 text-left min-w-0">
               <TeamLogo team={team1} size="sm" className="shrink-0" />
               <div className="min-w-0">
-                <span className="text-[10px] text-[#0b2341] font-bold uppercase block">
-                  {match.team1Placeholder || team1?.poolSlot}
+                <span className="text-[10px] text-t-primary font-bold uppercase block">
+                  {team1?.poolSlot || match.team1Placeholder || 'Team 1'}
                 </span>
                 <span className="text-xs sm:text-sm font-bold text-slate-900 block truncate">
                   {t1DisplayName}
@@ -240,7 +287,7 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
               >
                 {isCompleted ? 'Final' : validSets.length > 0 ? 'Live' : 'Sets'}
               </span>
-              <div className="flex items-center gap-1 font-mono text-2xl sm:text-3xl font-black text-[#0b2341] mt-0.5">
+              <div className="flex items-center gap-1 font-mono text-2xl sm:text-3xl font-black text-t-primary mt-0.5">
                 <span>{calc.team1Sets}</span>
                 <span className="text-slate-400 font-normal">-</span>
                 <span>{calc.team2Sets}</span>
@@ -250,8 +297,8 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
             {/* Team 2 */}
             <div className="col-span-3 flex items-center justify-end gap-2 text-right min-w-0">
               <div className="min-w-0">
-                <span className="text-[10px] text-[#0b2341] font-bold uppercase block">
-                  {match.team2Placeholder || team2?.poolSlot}
+                <span className="text-[10px] text-t-primary font-bold uppercase block">
+                  {team2?.poolSlot || match.team2Placeholder || 'Team 2'}
                 </span>
                 <span className="text-xs sm:text-sm font-bold text-slate-900 block truncate">
                   {t2DisplayName}
@@ -263,18 +310,40 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
 
           {/* Sets Input */}
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                Set Scores (Best of {match.bestOf})
-              </h4>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                  Set Scores
+                </h4>
+                <div className="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[10px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => handleChangeBestOf(3)}
+                    className={`px-2 py-0.5 rounded transition-colors ${
+                      bestOf === 3 ? 'bg-t-primary text-t-primary-fg' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Bo3
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleChangeBestOf(5)}
+                    className={`px-2 py-0.5 rounded transition-colors ${
+                      bestOf === 5 ? 'bg-t-primary text-t-primary-fg' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Bo5
+                  </button>
+                </div>
+              </div>
               <span className="text-[11px] text-slate-500">
-                Tap quick <strong className="text-[#0b2341]">25</strong> or type scores
+                Tap quick <strong className="text-t-primary">25</strong> or type scores
               </span>
             </div>
 
             {sets.map((set, idx) => {
               const setNum = idx + 1;
-              const isDecider = match.bestOf === 3 ? setNum === 3 : setNum === 5;
+              const isDecider = bestOf === 3 ? setNum === 3 : setNum === 5;
               const targetPoints = isDecider ? 15 : 25;
               const hasAnyScore = set.team1Score > 0 || set.team2Score > 0;
               const isTied = hasAnyScore && set.team1Score === set.team2Score;
@@ -284,7 +353,6 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
                     ? t1DisplayName
                     : t2DisplayName
                   : null;
-              // Gray out trailing sets if match is already decided AND that set is still 0-0
               const isOptionalUnused = isCompleted && !hasAnyScore;
 
               return (
@@ -298,7 +366,7 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-bold text-slate-800 flex items-center gap-1.5">
-                      <span className="w-5 h-5 rounded-full bg-[#0b2341] text-sky-300 flex items-center justify-center text-[10px] font-mono">
+                      <span className="w-5 h-5 rounded-full bg-t-primary text-t-accent flex items-center justify-center text-[10px] font-mono">
                         {setNum}
                       </span>
                       <span>Set {setNum}</span>
@@ -337,7 +405,7 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
                           type="button"
                           tabIndex={-1}
                           onClick={() => setScoreValue(idx, 'team1', targetPoints)}
-                          className="text-[10px] font-black px-1.5 py-0.5 rounded bg-sky-100 hover:bg-sky-200 text-[#0b2341] border border-sky-300 shrink-0 transition-colors"
+                          className="text-[10px] font-black px-1.5 py-0.5 rounded bg-t-accent-soft hover:opacity-85 text-t-primary border border-t-accent/50 shrink-0 transition-opacity"
                           title={`Quick set ${targetPoints}`}
                         >
                           {targetPoints}
@@ -388,7 +456,7 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
                           type="button"
                           tabIndex={-1}
                           onClick={() => setScoreValue(idx, 'team2', targetPoints)}
-                          className="text-[10px] font-black px-1.5 py-0.5 rounded bg-sky-100 hover:bg-sky-200 text-[#0b2341] border border-sky-300 shrink-0 transition-colors"
+                          className="text-[10px] font-black px-1.5 py-0.5 rounded bg-t-accent-soft hover:opacity-85 text-t-primary border border-t-accent/50 shrink-0 transition-opacity"
                           title={`Quick set ${targetPoints}`}
                         >
                           {targetPoints}
@@ -436,17 +504,17 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
             })}
           </div>
 
-          {/* Collapsible Match Day, Time, Gym & Notes */}
+          {/* Collapsible Match Day, Time, Court, Teams & Notes */}
           <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/70">
             <button
               type="button"
               onClick={() => setShowDetails((v) => !v)}
-              className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-bold text-[#0b2341] hover:bg-slate-100/80 transition-colors"
+              className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-bold text-t-primary hover:bg-slate-100/80 transition-colors"
             >
               <span className="flex items-center gap-1.5 truncate">
                 <MapPin className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                 <span className="truncate">
-                  Schedule, Gym &amp; Notes ({court || 'Gym 1'} • {matchTime})
+                  Schedule, Court, Teams &amp; Notes ({court || 'Court 1'} • {matchTime})
                 </span>
               </span>
               <span className="flex items-center gap-1 text-[11px] text-sky-700 shrink-0 ml-2">
@@ -458,8 +526,8 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
             {showDetails && (
               <div className="p-3.5 pt-2 border-t border-slate-200 bg-white space-y-3.5">
                 {/* Match Date & Time */}
-                <div className="bg-sky-50/70 border border-sky-200 p-3 rounded-xl space-y-2.5">
-                  <span className="text-[11px] font-black text-[#0b2341] uppercase tracking-wider flex items-center gap-1.5">
+                <div className="bg-t-accent-soft border border-t-accent/40 p-3 rounded-xl space-y-2.5">
+                  <span className="text-[11px] font-black text-t-primary uppercase tracking-wider flex items-center gap-1.5">
                     <Calendar className="w-3.5 h-3.5 text-sky-600" />
                     <span>Match Day &amp; Start Time</span>
                   </span>
@@ -467,26 +535,26 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block mb-1">
-                        Championship Day
+                        Tournament Day
                       </label>
                       <select
                         value={matchDay}
                         onChange={(e) => {
-                          const dayNum = Number(e.target.value) as 1 | 2 | 3;
+                          const dayNum = Number(e.target.value);
                           setMatchDay(dayNum);
-                          setMatchDayLabel(
-                            dayNum === 1
-                              ? 'Day 1 - Thursday'
-                              : dayNum === 2
-                              ? 'Day 2 - Friday'
-                              : 'Day 3 - Saturday'
-                          );
+                          const matched = dayOptions.find((item) => item.day === dayNum);
+                          setMatchDayLabel(matched?.label || `Day ${dayNum}`);
                         }}
                         className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500"
                       >
-                        <option value={1}>Day 1 - Thursday (Round Robin)</option>
-                        <option value={2}>Day 2 - Friday (RR &amp; QFs)</option>
-                        <option value={3}>Day 3 - Saturday (Semis &amp; Medals)</option>
+                        {dayOptions.map((d) => (
+                          <option key={d.day} value={d.day}>
+                            {d.label}
+                          </option>
+                        ))}
+                        {!dayOptions.some((d) => d.day === matchDay) && (
+                          <option value={matchDay}>Day {matchDay}</option>
+                        )}
                       </select>
                     </div>
 
@@ -505,8 +573,10 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
                       />
                       <datalist id="match-time-presets">
                         {[
+                          '8:00 AM',
                           '9:00 AM',
-                          '10:30 AM',
+                          '10:15 AM',
+                          '11:30 AM',
                           '12:00 PM',
                           '1:30 PM',
                           '3:00 PM',
@@ -521,26 +591,23 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
                   </div>
                 </div>
 
-                {/* Gym Quick Select */}
+                {/* Court / Venue Quick Select */}
                 <div>
                   <label className="text-xs font-bold text-slate-700 flex items-center justify-between mb-1.5">
-                    <span>Match Location / Gym</span>
+                    <span>Match Court / Venue</span>
                     <span className="text-[11px] font-normal text-slate-400">
                       Tap or type custom
                     </span>
                   </label>
                   <div className="flex flex-wrap gap-1.5 mb-2">
-                    {(tournament.venues && tournament.venues.length > 0
-                      ? tournament.venues
-                      : ['Gym 1', 'Gym 2', 'Gym 3', 'Gym 4']
-                    ).map((v) => (
+                    {venueOptions.map((v) => (
                       <button
                         key={v}
                         type="button"
                         onClick={() => setCourt(v)}
                         className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
                           court === v
-                            ? 'bg-[#0b2341] text-sky-300 ring-2 ring-sky-400/50 shadow-xs'
+                            ? 'bg-t-primary text-t-accent ring-2 ring-t-accent/50 shadow-xs'
                             : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
                         }`}
                       >
@@ -552,9 +619,49 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
                     type="text"
                     value={court}
                     onChange={(e) => setCourt(e.target.value)}
-                    placeholder="e.g. Gym 1, Gym 2, Gym 3, Gym 4"
+                    placeholder="e.g. Court 1, Main Gym, Aux Gym"
                     className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white transition"
                   />
+                </div>
+
+                {/* Manual Team Assignment Override */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-slate-100">
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                      Team 1 Slot Override
+                    </label>
+                    <select
+                      value={team1Id}
+                      onChange={(e) => setTeam1Id(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-800"
+                    >
+                      <option value="TBD">TBD ({match.team1Placeholder || 'Open'})</option>
+                      <option value="BYE">BYE (Auto Advance)</option>
+                      {sortedTeams.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          #{t.seed} {t.schoolName || t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                      Team 2 Slot Override
+                    </label>
+                    <select
+                      value={team2Id}
+                      onChange={(e) => setTeam2Id(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-800"
+                    >
+                      <option value="TBD">TBD ({match.team2Placeholder || 'Open'})</option>
+                      <option value="BYE">BYE (Auto Advance)</option>
+                      {sortedTeams.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          #{t.seed} {t.schoolName || t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
                 {/* Notes */}
@@ -566,7 +673,7 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
                     type="text"
                     value={matchNotes}
                     onChange={(e) => setMatchNotes(e.target.value)}
-                    placeholder="e.g. Official protest resolved; 2nd set timeout"
+                    placeholder="e.g. Official timeout note or match comment"
                     className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white transition"
                   />
                 </div>
@@ -628,9 +735,9 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
             <button
               type="submit"
               disabled={isSaving}
-              className="text-xs font-bold text-white px-4 sm:px-5 py-2.5 rounded-lg bg-[#0b2341] hover:bg-[#163a66] shadow-sm flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              className="text-xs font-bold text-t-primary-fg px-4 sm:px-5 py-2.5 rounded-lg bg-t-primary hover-bg-t-primary-dark shadow-sm flex items-center gap-1.5 transition-colors disabled:opacity-50"
             >
-              <Check className="w-4 h-4 text-sky-400" />
+              <Check className="w-4 h-4 text-t-accent" />
               <span>
                 {isSaving
                   ? 'Saving...'

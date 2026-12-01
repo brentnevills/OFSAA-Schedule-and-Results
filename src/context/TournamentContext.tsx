@@ -1,9 +1,64 @@
-import React, { createContext, useContext, useEffect, useState, useMemo, useRef } from 'react';
-import { Match, MatchStatus, PoolId, SetScore, Team, TeamStanding, TournamentData, TournamentFormat } from '../types/tournament';
-import { calculatePoolStandings, calculateSetsAndPoints, getPoolAndSlotForSeed } from '../utils/ofsaaTiebreaker';
-import { createDemoTournament, createSkeletonTournament, assignDefaultCourts, DEFAULT_VENUES } from '../data/defaultData';
-import { db, auth, googleProvider, handleFirestoreError, OperationType } from '../firebase';
-import { collection, deleteDoc, doc, getDoc, onSnapshot, query, setDoc, where } from 'firebase/firestore';
+import React, { createContext, useContext, useEffect, useState, useMemo, useRef, useCallback } from 'react';
+import {
+  DayConfig,
+  Match,
+  MatchSourceSpec,
+  MatchStatus,
+  PoolId,
+  SetScore,
+  Team,
+  TeamStanding,
+  TiebreakConfig,
+  TournamentData,
+  TournamentFormat,
+  TournamentRulesConfig,
+  TournamentStructureConfig,
+  TournamentSummary,
+  TournamentTheme,
+} from '../types/tournament';
+import {
+  DEFAULT_TIEBREAK_CONFIG,
+  calculatePoolStandings,
+  calculateSetsAndPoints,
+  getPoolAndSlotForSeed,
+  getPoolLetters,
+} from '../utils/tiebreakerEngine';
+import {
+  DEFAULT_TOURNAMENT_THEME,
+  applyThemeCssVariables,
+  normalizeHex,
+  darkenHex,
+  lightenHex,
+} from '../utils/themeUtils';
+import {
+  DEFAULT_DAY_LABELS,
+  DEFAULT_RULES_CONTENT,
+  DEFAULT_VENUES,
+  TEAM_COLOR_PALETTES,
+  assignDefaultCourts,
+  createDemoTournament,
+  createSkeletonTournament,
+  createTournamentFromConfig,
+  getStructureForFormat,
+} from '../data/defaultData';
+import {
+  db,
+  auth,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+  testConnection,
+} from '../firebase';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  onSnapshot,
+  query,
+  setDoc,
+  where,
+} from 'firebase/firestore';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 
 export interface CoConvenor {
@@ -13,11 +68,58 @@ export interface CoConvenor {
   addedAt: string;
 }
 
+export interface ApprovedCreator {
+  email: string;
+  label?: string;
+  addedBy: string;
+  addedAt: string;
+}
+
+export type CreatorAccessMode = 'allowlist' | 'open';
+
+export interface CreateTournamentInput {
+  name: string;
+  subtitle?: string;
+  classification?: string;
+  gender?: string;
+  year?: number | string;
+  dates?: string;
+  location?: string;
+  mainVenue?: string;
+  venues?: string[];
+  logoUrl?: string;
+  theme?: TournamentTheme;
+  dayLabels?: DayConfig[];
+  structureConfig: TournamentStructureConfig;
+  tiebreakConfig?: TiebreakConfig;
+  rulesContent?: TournamentRulesConfig;
+  populateSampleTeams?: boolean;
+}
+
 interface TournamentContextType {
+  activeTournamentId: string | null;
+  openTournament: (tournamentId: string) => void;
+  goHome: () => void;
+  getShareableUrl: (tournamentId?: string) => string;
+  tournamentNotFound: boolean;
   tournament: TournamentData;
+  myTournaments: TournamentSummary[];
+  myTournamentsLoading: boolean;
+  myTournamentsError: string | null;
+  createTournament: (input: CreateTournamentInput) => Promise<TournamentData>;
+  deleteTournament: (tournamentId: string) => Promise<void>;
+  isAuthenticated: boolean;
   isAdmin: boolean;
   isPrimaryAdmin: boolean;
+  isSuperAdmin: boolean;
+  canCreateTournament: boolean;
+  creatorAccessMode: CreatorAccessMode;
+  approvedCreators: ApprovedCreator[];
+  creatorControlError: string | null;
   authReady: boolean;
+  userEmail: string | null;
+  userDisplayName: string | null;
+  userPhotoUrl: string | null;
   convenorEmail: string | null;
   convenorUid: string | null;
   coConvenors: CoConvenor[];
@@ -28,44 +130,146 @@ interface TournamentContextType {
   cloudError: string | null;
   loginWithGoogle: () => Promise<boolean>;
   logout: () => Promise<void>;
+  setCreatorAccessMode: (mode: CreatorAccessMode) => Promise<{ ok: boolean; error?: string }>;
+  addApprovedCreator: (email: string, label?: string) => Promise<{ ok: boolean; error?: string }>;
+  removeApprovedCreator: (email: string) => Promise<{ ok: boolean; error?: string }>;
   addCoConvenor: (email: string, label?: string) => Promise<{ ok: boolean; error?: string }>;
   removeCoConvenor: (email: string) => Promise<void>;
   updateTeam: (teamId: string, updates: Partial<Team>) => Promise<void>;
   updateTeamSeed: (teamId: string, newSeed: number) => Promise<void>;
   saveTeamWithSeed: (teamId: string, updates: Partial<Team>, newSeed?: number) => Promise<void>;
-  addTeam: (teamData: { schoolName: string; teamNickname?: string; association?: string; seed?: number; logoUrl?: string; accentColor?: string; isQualified?: boolean }) => Promise<void>;
+  addTeam: (teamData: {
+    schoolName: string;
+    teamNickname?: string;
+    association?: string;
+    seed?: number;
+    pool?: PoolId;
+    logoUrl?: string;
+    accentColor?: string;
+    isQualified?: boolean;
+  }) => Promise<void>;
+  addCustomTeam: (teamData: {
+    schoolName: string;
+    teamNickname?: string;
+    association?: string;
+    pool?: PoolId;
+    logoUrl?: string;
+    accentColor?: string;
+    isQualified?: boolean;
+  }) => Promise<void>;
   removeTeam: (teamId: string) => Promise<void>;
-  updateMatchScore: (matchId: string, sets: SetScore[], status?: MatchStatus, notes?: string, court?: string) => Promise<void>;
+  deleteTeamById: (teamId: string) => Promise<void>;
+  updateMatchScore: (
+    matchId: string,
+    sets: SetScore[],
+    status?: MatchStatus,
+    notes?: string,
+    court?: string
+  ) => Promise<void>;
   updateMatch: (matchId: string, updates: Partial<Match>) => Promise<void>;
+  addCustomMatch: (matchData: {
+    stage: Match['stage'];
+    pool?: string;
+    name?: string;
+    day: number;
+    time: string;
+    court: string;
+    team1Id: string;
+    team2Id: string;
+    bestOf: 3 | 5;
+    roundName?: string;
+    bracketSide?: 'championship' | 'consolation';
+    roundIndex?: number;
+  }) => Promise<void>;
+  deleteMatch: (matchId: string) => Promise<void>;
   updateMatchCourt: (matchId: string, court: string) => Promise<void>;
   updateVenues: (venues: string[], applyToMatches?: boolean) => Promise<void>;
   applyVenuesToSchedule: (venues?: string[]) => Promise<void>;
+  updateDayLabels: (dayLabels: DayConfig[], syncMatches?: boolean) => Promise<void>;
   resetMatchScore: (matchId: string) => Promise<void>;
   setTournamentFormat: (format: TournamentFormat) => Promise<void>;
+  applyTournamentFormatConfig: (
+    config: TournamentStructureConfig,
+    preserveTeams?: boolean
+  ) => Promise<void>;
   resetToSkeleton: () => Promise<void>;
   loadDemoData: () => Promise<void>;
   importTournamentJson: (jsonString: string) => Promise<boolean>;
   updateTournamentInfo: (info: Partial<TournamentData>) => Promise<void>;
+  updateTheme: (theme: TournamentTheme) => Promise<void>;
+  updateTiebreakConfig: (tiebreakConfig: TiebreakConfig) => Promise<void>;
+  updateRulesContent: (rulesContent: TournamentRulesConfig) => Promise<void>;
   standingsByPool: Record<PoolId, TeamStanding[]>;
+  repoolStandingsByPool: Record<PoolId, TeamStanding[]>;
   teamsMap: Map<string, Team>;
   matchesMap: Map<string, Match>;
 }
 
 const TournamentContext = createContext<TournamentContextType | null>(null);
 
-const STORAGE_KEY = 'ofsaa_boys_aaa_2026_v3';
-const LOGOS_CACHE_KEY = 'ofsaa_cloud_logos_v1';
-const AUTHORIZED_CONVENOR_EMAIL = 'brentnevills@gmail.com';
-const TOURNAMENT_DOC_ID = 'ofsaa_boys_aaa_2026';
+const STORAGE_KEY_PREFIX = 'tournament_hub_doc_v1_';
+const LOCAL_MY_INDEX_PREFIX = 'tournament_hub_my_list_v1_';
+const LOGOS_CACHE_KEY = 'tournament_cloud_logos_v2';
+const LEGACY_LOGOS_CACHE_KEY = 'ofsaa_cloud_logos_v1';
+const LEGACY_TOURNAMENT_DOC_ID = 'ofsaa_boys_aaa_2026';
+const LEGACY_PRIMARY_EMAILS = ['brentnevills@gmail.com', 'brent.nevills@sccdsb.net'];
+const TOURNAMENT_BRAND_LOGO_ID = 'tournament_brand_logo';
 const EMAIL_REGEX = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
 const CLOUD_LOGO_PREFIX = 'cloud-logo://';
+const TOURNAMENT_ID_REGEX = /^[a-zA-Z0-9_-]{1,100}$/;
+
+const VALID_FORMATS: TournamentFormat[] = [
+  'pool_then_bracket',
+  'pool_repool_bracket',
+  'power_pools_bracket',
+  'pool_placement',
+  'bracket_only',
+  'double_elimination',
+  'pool_only',
+  'round_robin_double',
+  'custom',
+  '20-team',
+  '16-team',
+];
 
 type CloudLogosMap = Record<string, { url: string; version: string }>;
+
+export function parseTournamentIdFromLocation(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const tParam = params.get('t');
+    if (tParam && TOURNAMENT_ID_REGEX.test(tParam.trim())) {
+      return tParam.trim();
+    }
+    const pathMatch = window.location.pathname.match(/^\/t\/([a-zA-Z0-9_-]{1,100})\/?$/);
+    if (pathMatch && pathMatch[1]) {
+      return pathMatch[1];
+    }
+  } catch {}
+  return null;
+}
+
+export function getShareableTournamentUrl(tournamentId: string): string {
+  if (typeof window === 'undefined') return `/?t=${encodeURIComponent(tournamentId)}`;
+  return `${window.location.origin}/?t=${encodeURIComponent(tournamentId)}`;
+}
+
+function generateTournamentSlugId(name: string): string {
+  const base = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  const rand = Math.random().toString(36).slice(2, 7);
+  return `${base || 'tournament'}-${rand}`;
+}
 
 function readCachedCloudLogos(): CloudLogosMap {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = localStorage.getItem(LOGOS_CACHE_KEY);
+    const raw =
+      localStorage.getItem(LOGOS_CACHE_KEY) || localStorage.getItem(LEGACY_LOGOS_CACHE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object') {
@@ -82,6 +286,66 @@ function writeCachedCloudLogos(logos: CloudLogosMap) {
   } catch {}
 }
 
+function readCachedTournament(id: string): TournamentData | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(`${STORAGE_KEY_PREFIX}${id}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.teams) && Array.isArray(parsed.matches)) {
+      return sanitizeTournamentData(parsed, id);
+    }
+  } catch {}
+  return null;
+}
+
+function writeCachedTournament(id: string, data: TournamentData) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}${id}`, JSON.stringify(data));
+  } catch {}
+}
+
+function readLocalSummaryCache(uid: string): TournamentSummary[] {
+  if (typeof window === 'undefined' || !uid) return [];
+  try {
+    const raw = localStorage.getItem(`${LOCAL_MY_INDEX_PREFIX}${uid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {}
+  return [];
+}
+
+function writeLocalSummaryCache(uid: string, list: TournamentSummary[]) {
+  if (typeof window === 'undefined' || !uid) return;
+  try {
+    localStorage.setItem(`${LOCAL_MY_INDEX_PREFIX}${uid}`, JSON.stringify(list));
+  } catch {}
+}
+
+function toTournamentSummary(t: TournamentData): TournamentSummary {
+  const completedMatchCount = (t.matches || []).filter((m) => m.status === 'final').length;
+  return {
+    id: t.id,
+    name: t.name,
+    subtitle: t.subtitle,
+    format: t.format,
+    dates: t.dates,
+    location: t.location,
+    mainVenue: t.mainVenue,
+    logoUrl: t.logoUrl,
+    theme: t.theme,
+    teamCount: (t.teams || []).length,
+    matchCount: (t.matches || []).length,
+    completedMatchCount,
+    ownerUid: t.ownerUid,
+    ownerEmail: t.ownerEmail,
+    collaboratorEmails: t.collaboratorEmails || [],
+    lastUpdated: t.lastUpdated,
+  };
+}
+
 export function isQuotaExceededError(err: unknown): boolean {
   const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as any).code) : '';
   if (code === 'resource-exhausted') return true;
@@ -89,9 +353,13 @@ export function isQuotaExceededError(err: unknown): boolean {
   return /quota\s*(limit)?\s*exceeded|resource[-_ ]exhausted|free daily read units/i.test(msg);
 }
 
-function sanitizeLogoDocId(teamId: string, seed?: number): string {
-  const base = (teamId || `seed_${seed || 1}`).replace(/[^a-zA-Z0-9_-]/g, '_');
-  return (base || 'team_logo').slice(0, 100);
+function sanitizeLogoDocId(tournamentId: string, key: string, isLegacyRoot: boolean): string {
+  const cleanKey = (key || 'logo').replace(/[^a-zA-Z0-9_-]/g, '_');
+  if (isLegacyRoot) {
+    return (cleanKey || 'team_logo').slice(0, 100);
+  }
+  const cleanTid = tournamentId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 56);
+  return `${cleanTid}__${cleanKey}`.slice(0, 120);
 }
 
 function parseCloudLogoPointer(val?: string): { docId: string; version: string } | null {
@@ -115,7 +383,7 @@ async function shrinkLegacyLogoIfNeeded(dataUrl: string, maxChars = 320_000): Pr
     });
     const w0 = img.naturalWidth || img.width || 160;
     const h0 = img.naturalHeight || img.height || 160;
-    for (const maxDim of [180, 144, 112, 96]) {
+    for (const maxDim of [220, 180, 144, 112, 96]) {
       let w = w0;
       let h = h0;
       if (w >= h && w > maxDim) {
@@ -132,50 +400,15 @@ async function shrinkLegacyLogoIfNeeded(dataUrl: string, maxChars = 320_000): Pr
       if (!ctx) break;
       ctx.clearRect(0, 0, w, h);
       ctx.drawImage(img, 0, 0, w, h);
-      for (const q of [0.8, 0.65, 0.5]) {
+      for (const q of [0.85, 0.72, 0.55]) {
         const webp = canvas.toDataURL('image/webp', q);
         if (webp.startsWith('data:image/webp') && webp.length <= maxChars) return webp;
       }
-      const jpeg = canvas.toDataURL('image/jpeg', 0.72);
+      const jpeg = canvas.toDataURL('image/jpeg', 0.75);
       if (jpeg.length <= maxChars) return jpeg;
     }
   } catch {}
   return dataUrl;
-}
-
-function isPrimaryConvenorUser(user: User | null): boolean {
-  return Boolean(
-    user &&
-      user.emailVerified &&
-      user.email &&
-      user.email.toLowerCase() === AUTHORIZED_CONVENOR_EMAIL
-  );
-}
-
-async function checkConvenorAuthorization(user: User | null): Promise<{
-  authorized: boolean;
-  isPrimary: boolean;
-  quotaExceeded?: boolean;
-}> {
-  if (!user || !user.emailVerified || !user.email) {
-    return { authorized: false, isPrimary: false };
-  }
-  const emailLower = user.email.toLowerCase();
-  if (emailLower === AUTHORIZED_CONVENOR_EMAIL) {
-    return { authorized: true, isPrimary: true };
-  }
-  try {
-    const convenorSnap = await getDoc(doc(db, 'convenors', emailLower));
-    if (convenorSnap.exists()) {
-      return { authorized: true, isPrimary: false };
-    }
-  } catch (err) {
-    console.warn('Co-convenor verification check:', err);
-    if (isQuotaExceededError(err)) {
-      return { authorized: false, isPrimary: false, quotaExceeded: true };
-    }
-  }
-  return { authorized: false, isPrimary: false };
 }
 
 export function extractSaveErrorMessage(err: unknown): string {
@@ -193,36 +426,183 @@ export function extractSaveErrorMessage(err: unknown): string {
   return extracted;
 }
 
-function sanitizeTournamentData(raw: Record<string, any>, fallbackId = 'ofsaa-2026'): TournamentData {
-  const skeleton = createSkeletonTournament(raw?.format === '16-team' ? '16-team' : '20-team');
+function sanitizeTheme(rawTheme: any): TournamentTheme {
+  if (!rawTheme || typeof rawTheme !== 'object') return { ...DEFAULT_TOURNAMENT_THEME };
+  const primary = normalizeHex(rawTheme.primary, DEFAULT_TOURNAMENT_THEME.primary);
+  const accent = normalizeHex(rawTheme.accent, DEFAULT_TOURNAMENT_THEME.accent);
+  const primaryDark = normalizeHex(rawTheme.primaryDark, darkenHex(primary, 0.3));
+  const accentSoft = normalizeHex(rawTheme.accentSoft, lightenHex(accent, 0.9));
+  return {
+    presetId: typeof rawTheme.presetId === 'string' ? rawTheme.presetId : 'custom',
+    primary,
+    primaryDark,
+    accent,
+    accentSoft,
+  };
+}
+
+function sanitizeDayLabels(rawDays: any): DayConfig[] {
+  if (!Array.isArray(rawDays) || rawDays.length === 0) {
+    return [...DEFAULT_DAY_LABELS];
+  }
+  const cleaned = rawDays
+    .filter((d) => d && typeof d.day === 'number' && d.day >= 1)
+    .map((d) => ({
+      day: d.day,
+      label: typeof d.label === 'string' && d.label.trim() ? d.label.trim() : `Day ${d.day}`,
+      shortLabel:
+        typeof d.shortLabel === 'string' && d.shortLabel.trim()
+          ? d.shortLabel.trim()
+          : `Day ${d.day}`,
+    }))
+    .sort((a, b) => a.day - b.day);
+  return cleaned.length > 0 ? cleaned : [...DEFAULT_DAY_LABELS];
+}
+
+function sanitizeStructureConfig(
+  rawStruct: any,
+  format: TournamentFormat,
+  teams: Team[]
+): TournamentStructureConfig {
+  const base = getStructureForFormat(format);
+  if (!rawStruct || typeof rawStruct !== 'object') {
+    const uniquePools = new Set(
+      teams.map((t) => t.pool).filter((p) => p && p !== 'NONE' && p !== 'DRAW')
+    );
+    return {
+      ...base,
+      teamCount: teams.length > 0 ? teams.length : base.teamCount,
+      poolCount: uniquePools.size > 0 ? uniquePools.size : base.poolCount,
+    };
+  }
+  return {
+    ...base,
+    ...rawStruct,
+    teamCount:
+      typeof rawStruct.teamCount === 'number' && rawStruct.teamCount >= 2
+        ? rawStruct.teamCount
+        : teams.length > 0
+        ? teams.length
+        : base.teamCount,
+    poolCount:
+      typeof rawStruct.poolCount === 'number' && rawStruct.poolCount >= 1
+        ? rawStruct.poolCount
+        : base.poolCount,
+  };
+}
+
+function sanitizeTiebreakConfig(rawTb: any): TiebreakConfig {
+  if (!rawTb || typeof rawTb !== 'object') return { ...DEFAULT_TIEBREAK_CONFIG };
+  const validSystems = ['match_wins', 'win_pct', 'fivb_3210', 'standard_210', 'set_bonus_pts'];
+  const pointsSystem = validSystems.includes(rawTb.pointsSystem)
+    ? rawTb.pointsSystem
+    : DEFAULT_TIEBREAK_CONFIG.pointsSystem;
+  const criteriaOrder =
+    Array.isArray(rawTb.criteriaOrder) && rawTb.criteriaOrder.length > 0
+      ? rawTb.criteriaOrder
+      : [...DEFAULT_TIEBREAK_CONFIG.criteriaOrder];
+  return {
+    pointsSystem,
+    criteriaOrder,
+    allowPartialResolution:
+      typeof rawTb.allowPartialResolution === 'boolean'
+        ? rawTb.allowPartialResolution
+        : true,
+    playoffSetAdvisory:
+      typeof rawTb.playoffSetAdvisory === 'boolean' ? rawTb.playoffSetAdvisory : false,
+  };
+}
+
+function sanitizeRulesContent(rawRules: any): TournamentRulesConfig {
+  if (!rawRules || typeof rawRules !== 'object') return { ...DEFAULT_RULES_CONTENT };
+  return {
+    title:
+      typeof rawRules.title === 'string' && rawRules.title.trim()
+        ? rawRules.title
+        : DEFAULT_RULES_CONTENT.title,
+    subtitle:
+      typeof rawRules.subtitle === 'string'
+        ? rawRules.subtitle
+        : DEFAULT_RULES_CONTENT.subtitle,
+    noticeBanner:
+      typeof rawRules.noticeBanner === 'string'
+        ? rawRules.noticeBanner
+        : DEFAULT_RULES_CONTENT.noticeBanner,
+    sections: Array.isArray(rawRules.sections)
+      ? rawRules.sections.filter((s: any) => s && typeof s.heading === 'string')
+      : [...DEFAULT_RULES_CONTENT.sections],
+    externalDocUrl: typeof rawRules.externalDocUrl === 'string' ? rawRules.externalDocUrl : '',
+    externalDocLabel:
+      typeof rawRules.externalDocLabel === 'string' && rawRules.externalDocLabel.trim()
+        ? rawRules.externalDocLabel
+        : 'View Official Rules Document',
+  };
+}
+
+function sanitizeTournamentData(
+  raw: Record<string, any>,
+  fallbackId = 'championship-2026'
+): TournamentData {
+  const format: TournamentFormat = VALID_FORMATS.includes(raw?.format)
+    ? raw.format
+    : 'pool_then_bracket';
+  const skeleton = createSkeletonTournament(format);
+
   const venues =
     Array.isArray(raw?.venues) && raw.venues.length > 0
-      ? raw.venues.filter((v: unknown): v is string => typeof v === 'string')
+      ? raw.venues.filter((v: unknown): v is string => typeof v === 'string' && v.trim() !== '')
       : [...DEFAULT_VENUES];
-  const rawMatches = Array.isArray(raw?.matches) ? raw.matches : skeleton.matches;
+  const rawTeams: Team[] = Array.isArray(raw?.teams) ? raw.teams : skeleton.teams;
+  const rawMatches: Match[] = Array.isArray(raw?.matches) ? raw.matches : skeleton.matches;
   const matches = rawMatches.some((m: Match) => !m.court || m.court === '')
     ? assignDefaultCourts(rawMatches, venues)
     : rawMatches;
 
+  const collaboratorEmails = Array.isArray(raw?.collaboratorEmails)
+    ? Array.from(
+        new Set(
+          raw.collaboratorEmails
+            .filter((e: unknown): e is string => typeof e === 'string' && e.trim().length > 0)
+            .map((e: string) => e.trim().toLowerCase())
+        )
+      ).slice(0, 20)
+    : [];
+
   return {
     id: typeof raw?.id === 'string' && raw.id ? raw.id : fallbackId,
     name: typeof raw?.name === 'string' && raw.name ? raw.name : skeleton.name,
-    classification: typeof raw?.classification === 'string' ? raw.classification : skeleton.classification,
+    subtitle:
+      typeof raw?.subtitle === 'string'
+        ? raw.subtitle
+        : `${typeof raw?.classification === 'string' ? raw.classification : skeleton.classification} Division · Live Schedule & Results`,
+    classification:
+      typeof raw?.classification === 'string' ? raw.classification : skeleton.classification,
     gender: typeof raw?.gender === 'string' ? raw.gender : skeleton.gender,
     year: typeof raw?.year === 'number' ? raw.year : parseInt(String(raw?.year || '2026'), 10) || 2026,
-    format: raw?.format === '16-team' ? '16-team' : '20-team',
+    format,
     dates: typeof raw?.dates === 'string' ? raw.dates : skeleton.dates,
     location: typeof raw?.location === 'string' ? raw.location : skeleton.location,
     venues,
     mainVenue: typeof raw?.mainVenue === 'string' ? raw.mainVenue : skeleton.mainVenue,
-    teams: Array.isArray(raw?.teams) ? raw.teams : skeleton.teams,
+    logoUrl: typeof raw?.logoUrl === 'string' ? raw.logoUrl : '',
+    theme: sanitizeTheme(raw?.theme),
+    dayLabels: sanitizeDayLabels(raw?.dayLabels),
+    structureConfig: sanitizeStructureConfig(raw?.structureConfig, format, rawTeams),
+    tiebreakConfig: sanitizeTiebreakConfig(raw?.tiebreakConfig),
+    rulesContent: sanitizeRulesContent(raw?.rulesContent),
+    teams: rawTeams,
     matches,
     lastUpdated: typeof raw?.lastUpdated === 'string' ? raw.lastUpdated : new Date().toISOString(),
-    isSkeletonMode: typeof raw?.isSkeletonMode === 'boolean' ? raw.isSkeletonMode : skeleton.isSkeletonMode,
+    createdAt: typeof raw?.createdAt === 'string' ? raw.createdAt : undefined,
+    isSkeletonMode:
+      typeof raw?.isSkeletonMode === 'boolean' ? raw.isSkeletonMode : skeleton.isSkeletonMode,
+    ownerUid: typeof raw?.ownerUid === 'string' ? raw.ownerUid : undefined,
+    ownerEmail: typeof raw?.ownerEmail === 'string' ? raw.ownerEmail.toLowerCase() : undefined,
+    collaboratorEmails,
   };
 }
 
-// Clean up any legacy insecure auth tokens from storage on startup
+// Clean up legacy insecure auth tokens on startup
 if (typeof window !== 'undefined') {
   try {
     localStorage.removeItem('ofsaa_admin_token');
@@ -232,23 +612,20 @@ if (typeof window !== 'undefined') {
 }
 
 export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [activeTournamentId, setActiveTournamentId] = useState<string | null>(() =>
+    parseTournamentIdFromLocation()
+  );
+
   const [rawTournament, setRawTournament] = useState<TournamentData>(() => {
-    // Initial check in localStorage
-    if (typeof window !== 'undefined') {
-      const local = localStorage.getItem(STORAGE_KEY);
-      if (local) {
-        try {
-          const parsed = JSON.parse(local);
-          if (parsed && Array.isArray(parsed.teams) && Array.isArray(parsed.matches) && parsed.teams.length > 0) {
-            return sanitizeTournamentData(parsed);
-          }
-        } catch {
-          // ignore error
-        }
-      }
+    const initialId = parseTournamentIdFromLocation();
+    if (initialId) {
+      const cached = readCachedTournament(initialId);
+      if (cached) return cached;
     }
-    return createSkeletonTournament('20-team');
+    return createSkeletonTournament('pool_then_bracket');
   });
+
+  const [tournamentNotFound, setTournamentNotFound] = useState<boolean>(false);
 
   const [cloudLogos, setCloudLogos] = useState<CloudLogosMap>(() => readCachedCloudLogos());
   const cloudLogosRef = useRef<CloudLogosMap>(cloudLogos);
@@ -258,11 +635,102 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const fetchingLogosRef = useRef<Record<string, string>>({});
   const isMigratingCloudRef = useRef<boolean>(false);
 
+  // Firebase Auth & Creator Access Control State
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [legacyCoConvenors, setLegacyCoConvenors] = useState<CoConvenor[]>([]);
+  const [isLegacyDelegatedConvenor, setIsLegacyDelegatedConvenor] = useState<boolean>(false);
+  const [creatorAccessMode, setCreatorAccessModeState] = useState<CreatorAccessMode>('allowlist');
+  const [approvedCreators, setApprovedCreators] = useState<ApprovedCreator[]>([]);
+  const [isSelfApprovedCreator, setIsSelfApprovedCreator] = useState<boolean>(false);
+  const [creatorControlError, setCreatorControlError] = useState<string | null>(null);
+  const [loginError, setLoginError] = useState<string | null>(null);
+
+  // My Tournaments Dashboard State
+  const [ownedTournaments, setOwnedTournaments] = useState<TournamentSummary[]>([]);
+  const [sharedTournaments, setSharedTournaments] = useState<TournamentSummary[]>([]);
+  const [legacyTournaments, setLegacyTournaments] = useState<TournamentSummary[]>([]);
+  const [myTournamentsLoading, setMyTournamentsLoading] = useState<boolean>(false);
+  const [myTournamentsError, setMyTournamentsError] = useState<string | null>(null);
+
+  const [isLoading, setIsLoading] = useState<boolean>(Boolean(activeTournamentId));
+  const [isCloudConnected, setIsCloudConnected] = useState<boolean>(false);
+  const [cloudStatus, setCloudStatus] = useState<
+    'connecting' | 'connected' | 'quota_exceeded' | 'error'
+  >('connecting');
+  const [cloudError, setCloudError] = useState<string | null>(null);
+
+  const isMountedRef = useRef<boolean>(true);
+  const lastAutoAdvanceSigRef = useRef<string>('');
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    testConnection();
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  // Browser history navigation sync
+  useEffect(() => {
+    const handlePopState = () => {
+      const nextId = parseTournamentIdFromLocation();
+      setActiveTournamentId(nextId);
+      setTournamentNotFound(false);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const openTournament = useCallback((tournamentId: string) => {
+    const cleanId = tournamentId.trim();
+    if (!TOURNAMENT_ID_REGEX.test(cleanId)) return;
+    setTournamentNotFound(false);
+    const cached = readCachedTournament(cleanId);
+    if (cached) {
+      setRawTournament(cached);
+    }
+    setIsLoading(true);
+    setActiveTournamentId(cleanId);
+    if (typeof window !== 'undefined') {
+      const nextUrl = `/?t=${encodeURIComponent(cleanId)}`;
+      if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+        window.history.pushState({ tournamentId: cleanId }, '', nextUrl);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  const goHome = useCallback(() => {
+    setTournamentNotFound(false);
+    setActiveTournamentId(null);
+    if (typeof window !== 'undefined') {
+      if (window.location.search || window.location.pathname !== '/') {
+        window.history.pushState({}, '', '/');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  const getShareableUrl = useCallback(
+    (tournamentId?: string) => {
+      const idToUse = tournamentId || activeTournamentId || rawTournament.id;
+      return getShareableTournamentUrl(idToUse);
+    },
+    [activeTournamentId, rawTournament.id]
+  );
+
+  // Hydrate cloud-logo pointers on active tournament
   const tournament = useMemo<TournamentData>(() => {
-    const hasPointers = rawTournament.teams.some((t) => t.logoUrl?.startsWith(CLOUD_LOGO_PREFIX));
-    if (!hasPointers) return rawTournament;
+    const brandPtr = parseCloudLogoPointer(rawTournament.logoUrl);
+    const hasTeamPointers = rawTournament.teams.some((t) =>
+      t.logoUrl?.startsWith(CLOUD_LOGO_PREFIX)
+    );
+    if (!brandPtr && !hasTeamPointers) return rawTournament;
+
     return {
       ...rawTournament,
+      logoUrl: brandPtr ? cloudLogos[brandPtr.docId]?.url || '' : rawTournament.logoUrl,
       teams: rawTournament.teams.map((t) => {
         const ptr = parseCloudLogoPointer(t.logoUrl);
         if (!ptr) return t;
@@ -274,45 +742,359 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   }, [rawTournament, cloudLogos]);
 
-  const [isAdmin, setIsAdmin] = useState<boolean>(false);
-  const [isPrimaryAdmin, setIsPrimaryAdmin] = useState<boolean>(false);
-  const [authReady, setAuthReady] = useState<boolean>(false);
-  const [convenorEmail, setConvenorEmail] = useState<string | null>(null);
-  const [convenorUid, setConvenorUid] = useState<string | null>(null);
-  const [coConvenors, setCoConvenors] = useState<CoConvenor[]>([]);
-  const [loginError, setLoginError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [isCloudConnected, setIsCloudConnected] = useState<boolean>(false);
-  const [cloudStatus, setCloudStatus] = useState<'connecting' | 'connected' | 'quota_exceeded' | 'error'>('connecting');
-  const [cloudError, setCloudError] = useState<string | null>(null);
-
-  const isVerifyingLoginRef = useRef<boolean>(false);
-  const isAdminRef = useRef<boolean>(false);
-  const isMountedRef = useRef<boolean>(true);
-
+  // Dynamic theme & title sync
   useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
+    if (!activeTournamentId) {
+      applyThemeCssVariables(DEFAULT_TOURNAMENT_THEME);
+      if (typeof document !== 'undefined') {
+        document.title = 'Tournament Hub — Create, Manage & Share Live Tournaments';
+      }
+      return;
+    }
+    applyThemeCssVariables(tournament.theme);
+    if (typeof document !== 'undefined' && tournament.name) {
+      document.title = `${tournament.name} · Live Scores & Standings`;
+    }
+  }, [activeTournamentId, tournament.theme, tournament.name]);
 
+  // Derived permissions for current signed-in user & current tournament
+  const isAuthenticated = Boolean(authUser && authUser.emailVerified);
+  const userEmail = isAuthenticated && authUser?.email ? authUser.email : null;
+  const userEmailLower = userEmail ? userEmail.toLowerCase() : '';
+  const convenorUid = isAuthenticated && authUser ? authUser.uid : null;
+  const userDisplayName = isAuthenticated && authUser ? authUser.displayName : null;
+  const userPhotoUrl = isAuthenticated && authUser ? authUser.photoURL : null;
+
+  const isOwnerOfCurrent = useMemo(() => {
+    if (!isAuthenticated || !authUser || !activeTournamentId) return false;
+    if (rawTournament.ownerUid && rawTournament.ownerUid === authUser.uid) return true;
+    if (rawTournament.ownerEmail && userEmailLower && rawTournament.ownerEmail.toLowerCase() === userEmailLower) {
+      return true;
+    }
+    // Legacy primary convenor check for legacy flagship document
+    if (
+      activeTournamentId === LEGACY_TOURNAMENT_DOC_ID &&
+      !rawTournament.ownerUid &&
+      LEGACY_PRIMARY_EMAILS.includes(userEmailLower)
+    ) {
+      return true;
+    }
+    return false;
+  }, [isAuthenticated, authUser, activeTournamentId, rawTournament.ownerUid, rawTournament.ownerEmail, userEmailLower]);
+
+  const isCollaboratorOfCurrent = useMemo(() => {
+    if (!isAuthenticated || !userEmailLower || !activeTournamentId) return false;
+    if (rawTournament.collaboratorEmails?.includes(userEmailLower)) return true;
+    if (
+      activeTournamentId === LEGACY_TOURNAMENT_DOC_ID &&
+      !rawTournament.ownerUid &&
+      isLegacyDelegatedConvenor
+    ) {
+      return true;
+    }
+    return false;
+  }, [
+    isAuthenticated,
+    userEmailLower,
+    activeTournamentId,
+    rawTournament.collaboratorEmails,
+    rawTournament.ownerUid,
+    isLegacyDelegatedConvenor,
+  ]);
+
+  const isAdmin = isOwnerOfCurrent || isCollaboratorOfCurrent;
+  const isPrimaryAdmin = isOwnerOfCurrent;
+  const isSuperAdmin = isAuthenticated && LEGACY_PRIMARY_EMAILS.includes(userEmailLower);
+  const canCreateTournament =
+    isAuthenticated &&
+    (isSuperAdmin || creatorAccessMode === 'open' || isSelfApprovedCreator);
+
+  const isAdminRef = useRef<boolean>(false);
   useEffect(() => {
     isAdminRef.current = isAdmin;
   }, [isAdmin]);
 
-  // Fetch referenced /team_logos/{logoId} documents whenever pointers appear or change version
+  // Co-convenor display list: uses per-tournament collaboratorEmails for new tournaments, or legacy /convenors for legacy doc
+  const coConvenors = useMemo<CoConvenor[]>(() => {
+    if (rawTournament.ownerUid || activeTournamentId !== LEGACY_TOURNAMENT_DOC_ID) {
+      return (rawTournament.collaboratorEmails || []).map((email) => ({
+        email,
+        label: 'Co-Convenor',
+        addedBy: rawTournament.ownerEmail || userEmailLower,
+        addedAt: rawTournament.lastUpdated || '',
+      }));
+    }
+    return legacyCoConvenors;
+  }, [rawTournament.ownerUid, rawTournament.collaboratorEmails, rawTournament.ownerEmail, rawTournament.lastUpdated, activeTournamentId, legacyCoConvenors, userEmailLower]);
+
+  // Track Firebase Auth Session (any verified Google user can sign in and create/manage tournaments)
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (!isMountedRef.current) return;
+      if (user && user.emailVerified) {
+        setAuthUser(user);
+        setLoginError(null);
+      } else {
+        setAuthUser(null);
+      }
+      setAuthReady(true);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Legacy convenor verification & list watcher ONLY when viewing the legacy doc
+  useEffect(() => {
+    if (!authReady || !isAuthenticated || !userEmailLower) {
+      setIsLegacyDelegatedConvenor(false);
+      setLegacyCoConvenors([]);
+      return;
+    }
+
+    if (LEGACY_PRIMARY_EMAILS.includes(userEmailLower)) {
+      if (activeTournamentId !== LEGACY_TOURNAMENT_DOC_ID) return;
+      const q = query(
+        collection(db, 'convenors'),
+        where('addedBy', '==', 'brentnevills@gmail.com')
+      );
+      const unsub = onSnapshot(
+        q,
+        (snap) => {
+          const list = snap.docs.map((d) => {
+            const data = d.data() as CoConvenor;
+            return {
+              email: data.email || d.id,
+              label: data.label || '',
+              addedBy: data.addedBy || 'brentnevills@gmail.com',
+              addedAt: data.addedAt || '',
+            };
+          });
+          list.sort((a, b) => a.email.localeCompare(b.email));
+          setLegacyCoConvenors(list);
+        },
+        () => {}
+      );
+      return () => unsub();
+    } else if (activeTournamentId === LEGACY_TOURNAMENT_DOC_ID) {
+      const selfRef = doc(db, 'convenors', userEmailLower);
+      const unsub = onSnapshot(
+        selfRef,
+        (snap) => {
+          setIsLegacyDelegatedConvenor(snap.exists());
+        },
+        () => setIsLegacyDelegatedConvenor(false)
+      );
+      return () => unsub();
+    }
+  }, [authReady, isAuthenticated, userEmailLower, activeTournamentId]);
+
+  // Global creator access setting & Super Admin allowlist listeners
+  useEffect(() => {
+    const accessRef = doc(db, 'app_settings', 'creator_access');
+    const unsubAccess = onSnapshot(
+      accessRef,
+      (snap) => {
+        if (!isMountedRef.current) return;
+        if (snap.exists()) {
+          const data = snap.data() as { mode?: string };
+          setCreatorAccessModeState(data.mode === 'open' ? 'open' : 'allowlist');
+        } else {
+          setCreatorAccessModeState('allowlist');
+        }
+      },
+      () => {
+        if (isMountedRef.current) {
+          setCreatorAccessModeState('allowlist');
+        }
+      }
+    );
+
+    return () => unsubAccess();
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !isAuthenticated || !userEmailLower) {
+      setApprovedCreators([]);
+      setIsSelfApprovedCreator(false);
+      setCreatorControlError(null);
+      return;
+    }
+
+    if (isSuperAdmin) {
+      setIsSelfApprovedCreator(true);
+      const q = query(collection(db, 'tournament_creators'));
+      const unsub = onSnapshot(
+        q,
+        (snap) => {
+          if (!isMountedRef.current) return;
+          const list = snap.docs.map((d) => {
+            const data = d.data() as ApprovedCreator;
+            return {
+              email: (data.email || d.id).toLowerCase(),
+              label: data.label || '',
+              addedBy: data.addedBy || userEmailLower,
+              addedAt: data.addedAt || '',
+            };
+          });
+          list.sort((a, b) => a.email.localeCompare(b.email));
+          setApprovedCreators(list);
+          setCreatorControlError(null);
+        },
+        (err) => {
+          console.warn('Creator allowlist listener notice:', err);
+          if (isMountedRef.current) {
+            setCreatorControlError(
+              'Deploy the updated firestore.rules in Firebase Console to enable live Creator Allowlist management.'
+            );
+          }
+        }
+      );
+      return () => unsub();
+    } else {
+      setApprovedCreators([]);
+      const selfRef = doc(db, 'tournament_creators', userEmailLower);
+      const unsub = onSnapshot(
+        selfRef,
+        (snap) => {
+          if (isMountedRef.current) {
+            setIsSelfApprovedCreator(snap.exists());
+          }
+        },
+        () => {
+          if (isMountedRef.current) {
+            setIsSelfApprovedCreator(false);
+          }
+        }
+      );
+      return () => unsub();
+    }
+  }, [authReady, isAuthenticated, userEmailLower, isSuperAdmin]);
+
+  // Subscribe to all tournaments owned by or shared with the signed-in user
+  useEffect(() => {
+    if (!authReady || !isAuthenticated || !authUser || !userEmailLower) {
+      setOwnedTournaments([]);
+      setSharedTournaments([]);
+      setLegacyTournaments([]);
+      setMyTournamentsLoading(false);
+      setMyTournamentsError(null);
+      return;
+    }
+
+    setMyTournamentsLoading(true);
+    setMyTournamentsError(null);
+
+    const ownedQ = query(collection(db, 'tournaments'), where('ownerUid', '==', authUser.uid));
+    const sharedQ = query(
+      collection(db, 'tournaments'),
+      where('collaboratorEmails', 'array-contains', userEmailLower)
+    );
+
+    const unsubOwned = onSnapshot(
+      ownedQ,
+      (snap) => {
+        const list = snap.docs.map((d) =>
+          toTournamentSummary(sanitizeTournamentData(d.data() as Record<string, any>, d.id))
+        );
+        setOwnedTournaments(list);
+        setMyTournamentsLoading(false);
+        setIsCloudConnected(true);
+        setCloudStatus('connected');
+      },
+      (err) => {
+        console.warn('Owned tournaments query notice:', err);
+        setMyTournamentsLoading(false);
+        if (isQuotaExceededError(err)) {
+          setMyTournamentsError(
+            'Cloud database daily quota reached. Showing locally cached tournaments.'
+          );
+        } else {
+          setMyTournamentsError(
+            'Unable to sync cloud tournament list. Make sure the latest Firestore rules are deployed.'
+          );
+        }
+      }
+    );
+
+    const unsubShared = onSnapshot(
+      sharedQ,
+      (snap) => {
+        const list = snap.docs.map((d) =>
+          toTournamentSummary(sanitizeTournamentData(d.data() as Record<string, any>, d.id))
+        );
+        setSharedTournaments(list);
+      },
+      (err) => {
+        console.warn('Shared tournaments query notice:', err);
+      }
+    );
+
+    // Also surface legacy tournament if signed in as legacy primary convenor
+    if (LEGACY_PRIMARY_EMAILS.includes(userEmailLower)) {
+      getDoc(doc(db, 'tournaments', LEGACY_TOURNAMENT_DOC_ID))
+        .then((snap) => {
+          if (snap.exists() && isMountedRef.current) {
+            setLegacyTournaments([
+              toTournamentSummary(
+                sanitizeTournamentData(snap.data() as Record<string, any>, snap.id)
+              ),
+            ]);
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      unsubOwned();
+      unsubShared();
+    };
+  }, [authReady, isAuthenticated, authUser, userEmailLower]);
+
+  // Combine owned, shared, legacy, and any locally created cached summaries
+  const myTournaments = useMemo<TournamentSummary[]>(() => {
+    const map = new Map<string, TournamentSummary>();
+    const uid = authUser?.uid || '';
+    if (uid) {
+      readLocalSummaryCache(uid).forEach((s) => map.set(s.id, s));
+    }
+    legacyTournaments.forEach((s) => map.set(s.id, s));
+    sharedTournaments.forEach((s) => map.set(s.id, s));
+    ownedTournaments.forEach((s) => map.set(s.id, s));
+
+    // Hydrate brand logos from cloudLogos cache if present
+    const hydrated = Array.from(map.values()).map((s) => {
+      const ptr = parseCloudLogoPointer(s.logoUrl);
+      if (ptr && cloudLogos[ptr.docId]?.url) {
+        return { ...s, logoUrl: cloudLogos[ptr.docId].url };
+      }
+      return s;
+    });
+
+    hydrated.sort(
+      (a, b) => new Date(b.lastUpdated).getTime() - new Date(a.lastUpdated).getTime()
+    );
+    return hydrated;
+  }, [ownedTournaments, sharedTournaments, legacyTournaments, authUser?.uid, cloudLogos]);
+
+  // Fetch referenced /team_logos/{logoId} documents whenever pointers appear on active tournament or dashboard
   useEffect(() => {
     const toFetch: Array<{ docId: string; version: string }> = [];
 
-    for (const team of rawTournament.teams) {
-      const ptr = parseCloudLogoPointer(team.logoUrl);
-      if (!ptr) continue;
+    const checkPointer = (url?: string) => {
+      const ptr = parseCloudLogoPointer(url);
+      if (!ptr) return;
       const cached = cloudLogosRef.current[ptr.docId];
-      if (cached && cached.version === ptr.version) continue;
-      if (fetchingLogosRef.current[ptr.docId] === ptr.version && cached) continue;
-      if (fetchingLogosRef.current[ptr.docId] === `${ptr.version}__pending`) continue;
+      if (cached && cached.version === ptr.version) return;
+      if (fetchingLogosRef.current[ptr.docId] === ptr.version && cached) return;
+      if (fetchingLogosRef.current[ptr.docId] === `${ptr.version}__pending`) return;
       toFetch.push(ptr);
+    };
+
+    checkPointer(rawTournament.logoUrl);
+    for (const team of rawTournament.teams) {
+      checkPointer(team.logoUrl);
+    }
+    for (const s of [...ownedTournaments, ...sharedTournaments, ...legacyTournaments]) {
+      checkPointer(s.logoUrl);
     }
 
     if (toFetch.length === 0) return;
@@ -339,194 +1121,106 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         })
         .catch((err) => {
           delete fetchingLogosRef.current[docId];
-          console.warn(`Logo fetch notice (${docId}):`, err);
           if (!isMountedRef.current) return;
           if (isQuotaExceededError(err)) {
             setIsCloudConnected(false);
             setCloudStatus('quota_exceeded');
-            setCloudError('Cloud daily read quota reached (resets tomorrow). Uploaded logos cannot load from cloud until quota resets or the database is upgraded.');
+            setCloudError(
+              'Cloud daily read quota reached (resets tomorrow). Uploaded logos cannot load from cloud until quota resets.'
+            );
           }
         });
     });
-  }, [rawTournament.teams]);
+  }, [rawTournament.logoUrl, rawTournament.teams, ownedTournaments, sharedTournaments, legacyTournaments]);
 
-  // Track Firebase Auth session state and verify primary or delegated convenor status
+  // Real-time multi-device cloud synchronization for the active tournament (?t=<id>)
   useEffect(() => {
-    let active = true;
-    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
-      if (isVerifyingLoginRef.current) return;
-
-      if (!user) {
-        if (!active) return;
-        isAdminRef.current = false;
-        setIsAdmin(false);
-        setIsPrimaryAdmin(false);
-        setConvenorEmail(null);
-        setConvenorUid(null);
-        setCoConvenors([]);
-        setAuthReady(true);
-        return;
-      }
-
-      const { authorized, isPrimary } = await checkConvenorAuthorization(user);
-      if (!active) return;
-
-      if (authorized) {
-        isAdminRef.current = true;
-        setIsAdmin(true);
-        setIsPrimaryAdmin(isPrimary);
-        setConvenorEmail(user.email || null);
-        setConvenorUid(user.uid);
-        setLoginError(null);
-      } else {
-        await signOut(auth).catch(() => {});
-        if (!active) return;
-        isAdminRef.current = false;
-        setIsAdmin(false);
-        setIsPrimaryAdmin(false);
-        setConvenorEmail(null);
-        setConvenorUid(null);
-        setCoConvenors([]);
-      }
-      setAuthReady(true);
-    });
-
-    return () => {
-      active = false;
-      unsubscribeAuth();
-    };
-  }, []);
-
-  // Subscribe to co-convenors list (primary admin) or live revocation watch (delegated co-convenor)
-  useEffect(() => {
-    if (!authReady || !isAdmin || !convenorEmail) {
-      setCoConvenors([]);
+    if (!activeTournamentId) {
+      setIsLoading(false);
+      setTournamentNotFound(false);
       return;
     }
 
-    if (isPrimaryAdmin) {
-      const convenorsQuery = query(
-        collection(db, 'convenors'),
-        where('addedBy', '==', AUTHORIZED_CONVENOR_EMAIL)
-      );
-      const unsubscribeList = onSnapshot(
-        convenorsQuery,
-        (snapshot) => {
-          const list: CoConvenor[] = snapshot.docs.map((d) => {
-            const data = d.data() as CoConvenor;
-            return {
-              email: data.email || d.id,
-              label: data.label || '',
-              addedBy: data.addedBy || AUTHORIZED_CONVENOR_EMAIL,
-              addedAt: data.addedAt || '',
-            };
-          });
-          list.sort((a, b) => a.email.localeCompare(b.email));
-          setCoConvenors(list);
-        },
-        (err) => {
-          if (isQuotaExceededError(err)) {
-            console.warn('Co-convenor list listener paused: Firestore daily quota reached.');
-            return;
-          }
-          handleFirestoreError(err, OperationType.LIST, 'convenors');
-        }
-      );
-      return () => unsubscribeList();
-    }
-
-    // Delegated co-convenor: listen to own doc so revocation takes effect immediately
-    const selfRef = doc(db, 'convenors', convenorEmail.toLowerCase());
-    const unsubscribeSelf = onSnapshot(
-      selfRef,
-      (snap) => {
-        if (!snap.exists()) {
-          signOut(auth).catch(() => {});
-          setIsAdmin(false);
-          setIsPrimaryAdmin(false);
-          setConvenorEmail(null);
-          setConvenorUid(null);
-          setLoginError('Your co-convenor access was revoked by the primary tournament convenor.');
-        }
-      },
-      (err) => {
-        console.warn('Co-convenor status listener notice:', err);
-      }
-    );
-    return () => unsubscribeSelf();
-  }, [authReady, isAdmin, isPrimaryAdmin, convenorEmail]);
-
-  // Real-time multi-device cloud synchronization with Firestore (single listener for lifetime)
-  useEffect(() => {
     let isMounted = true;
-    const tournamentRef = doc(db, 'tournaments', TOURNAMENT_DOC_ID);
+    setIsLoading(true);
+    setTournamentNotFound(false);
+    lastAutoAdvanceSigRef.current = '';
+
+    const tournamentRef = doc(db, 'tournaments', activeTournamentId);
 
     const unsubscribe = onSnapshot(
       tournamentRef,
-      (snapshot) => {
+      async (snapshot) => {
         if (!isMounted) return;
         setIsCloudConnected(true);
         setCloudStatus('connected');
         setCloudError(null);
-        setIsLoading(false);
-
-        const canWrite = Boolean(auth.currentUser?.emailVerified && isAdminRef.current);
 
         if (snapshot.exists()) {
           const rawCloud = snapshot.data() as Record<string, any>;
-          const hadLegacyCredentials =
-            'adminPasswordHash' in rawCloud ||
-            'adminUsername' in rawCloud ||
-            'updatedAt' in rawCloud ||
-            'hostSchool' in rawCloud ||
-            'convenor' in rawCloud;
-          const cloudData = sanitizeTournamentData(rawCloud);
-
-          if (cloudData.teams.length >= 16 && Array.isArray(cloudData.matches)) {
-            const hasInlineDataLogos = cloudData.teams.some(
-              (t) => typeof t.logoUrl === 'string' && t.logoUrl.startsWith('data:image/')
-            );
-            setRawTournament(cloudData);
-            if (typeof window !== 'undefined') {
-              try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(cloudData));
-              } catch {}
-            }
-
-            if ((hadLegacyCredentials || hasInlineDataLogos) && canWrite && !isMigratingCloudRef.current) {
-              isMigratingCloudRef.current = true;
-              saveTournament(cloudData)
-                .catch((e) => console.warn('Background tournament migration notice:', e))
-                .finally(() => {
-                  isMigratingCloudRef.current = false;
-                });
-            }
-          } else if (canWrite) {
-            const defaultTourney = sanitizeTournamentData(createSkeletonTournament('20-team'));
-            const cleanPayload = JSON.parse(JSON.stringify(defaultTourney));
-            setDoc(tournamentRef, cleanPayload).catch((e) =>
-              console.warn('Repair cloud seed notice:', e)
-            );
-          }
-        } else if (canWrite) {
-          const cleanPayload = JSON.parse(JSON.stringify(sanitizeTournamentData(rawTournamentRef.current)));
-          setDoc(tournamentRef, cleanPayload)
-            .then(() => {
-              if (isMounted) {
-                setIsCloudConnected(true);
-                setCloudStatus('connected');
-                setCloudError(null);
+          const cloudData = sanitizeTournamentData(rawCloud, activeTournamentId);
+          setRawTournament(cloudData);
+          writeCachedTournament(activeTournamentId, cloudData);
+          setTournamentNotFound(false);
+          setIsLoading(false);
+        } else {
+          // Check local Express fallback for dev environments before reporting not found
+          try {
+            const endpoint =
+              activeTournamentId === LEGACY_TOURNAMENT_DOC_ID
+                ? '/api/tournament'
+                : `/api/tournaments/${encodeURIComponent(activeTournamentId)}`;
+            const resp = await fetch(endpoint);
+            if (resp.ok) {
+              const json = await resp.json();
+              if (json && Array.isArray(json.teams) && Array.isArray(json.matches)) {
+                const localDoc = sanitizeTournamentData(json, activeTournamentId);
+                if (isMounted) {
+                  setRawTournament(localDoc);
+                  setTournamentNotFound(false);
+                  setIsLoading(false);
+                }
+                return;
               }
-            })
-            .catch((err) => {
-              console.warn('Initial cloud seed notice:', err);
-            });
+            }
+          } catch {}
+
+          const cached = readCachedTournament(activeTournamentId);
+          if (cached) {
+            setRawTournament(cached);
+            setTournamentNotFound(false);
+            setIsLoading(false);
+            return;
+          }
+
+          setTournamentNotFound(true);
+          setIsLoading(false);
         }
       },
-      (error) => {
+      async (error) => {
         console.warn('Firestore snapshot listener notice:', error);
         if (!isMounted) return;
         setIsCloudConnected(false);
+
+        // Try local Express fallback
+        try {
+          const endpoint =
+            activeTournamentId === LEGACY_TOURNAMENT_DOC_ID
+              ? '/api/tournament'
+              : `/api/tournaments/${encodeURIComponent(activeTournamentId)}`;
+          const resp = await fetch(endpoint);
+          if (resp.ok) {
+            const json = await resp.json();
+            if (json && Array.isArray(json.teams) && Array.isArray(json.matches)) {
+              const localDoc = sanitizeTournamentData(json, activeTournamentId);
+              if (isMounted) {
+                setRawTournament(localDoc);
+                setTournamentNotFound(false);
+              }
+            }
+          }
+        } catch {}
+
         setIsLoading(false);
         if (isQuotaExceededError(error)) {
           setCloudStatus('quota_exceeded');
@@ -542,37 +1236,115 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       isMounted = false;
       unsubscribe();
     };
-  }, []);
+  }, [activeTournamentId]);
 
-  // Save changes to Firestore (instantly broadcasting to all devices worldwide), and offline storage
+  // Save changes to Firestore and local cache
   const saveTournament = async (
     newTournament: TournamentData,
-    options?: { allowLogoClearForTeamIds?: string[] }
+    options?: { allowLogoClearForTeamIds?: string[]; allowBrandLogoClear?: boolean }
   ) => {
+    const targetId = newTournament.id || activeTournamentId;
+    if (!targetId) {
+      throw new Error('No active tournament selected to save.');
+    }
+
     if (!auth.currentUser || !auth.currentUser.emailVerified || !isAdminRef.current) {
       handleFirestoreError(
-        new Error('Authorized convenor Google sign-in is required to save tournament updates.'),
+        new Error('Authorized Google sign-in is required to edit this tournament.'),
         OperationType.WRITE,
-        `tournaments/${TOURNAMENT_DOC_ID}`
+        `tournaments/${targetId}`
       );
     }
 
-    const sanitizedHydrated = sanitizeTournamentData(newTournament, tournament.id || 'ofsaa-2026');
+    const sanitizedHydrated = sanitizeTournamentData(newTournament, targetId);
     const nowIso = new Date().toISOString();
     const versionStamp = String(Date.now());
+    sanitizedHydrated.id = targetId;
     sanitizedHydrated.lastUpdated = nowIso;
 
-    // 1. Offload uploaded data:image logos to dedicated /team_logos/{docId} documents
-    // so tournaments/{id} stays tiny (~27 KB) and never hits the 1 MB Firestore limit.
+    // Preserve ownership fields cleanly
+    if (rawTournamentRef.current.ownerUid && !sanitizedHydrated.ownerUid) {
+      sanitizedHydrated.ownerUid = rawTournamentRef.current.ownerUid;
+    }
+    if (rawTournamentRef.current.ownerEmail && !sanitizedHydrated.ownerEmail) {
+      sanitizedHydrated.ownerEmail = rawTournamentRef.current.ownerEmail;
+    }
+    if (rawTournamentRef.current.createdAt && !sanitizedHydrated.createdAt) {
+      sanitizedHydrated.createdAt = rawTournamentRef.current.createdAt;
+    }
+
+    const isLegacyRoot =
+      targetId === LEGACY_TOURNAMENT_DOC_ID && !sanitizedHydrated.ownerUid;
+
     const nextCloudLogos: Record<string, { url: string; version: string }> = {
       ...cloudLogosRef.current,
     };
     const logoWritePromises: Promise<void>[] = [];
     const logoDeleteIds: string[] = [];
 
+    const brandDocId = isLegacyRoot
+      ? TOURNAMENT_BRAND_LOGO_ID
+      : sanitizeLogoDocId(targetId, 'brand', false);
+
+    // Offload tournament brand logo if data URI
+    let payloadBrandLogoUrl = (sanitizedHydrated.logoUrl || '').trim();
+    const prevBrandPtr = parseCloudLogoPointer(rawTournamentRef.current.logoUrl);
+
+    if (payloadBrandLogoUrl.startsWith('data:image/')) {
+      const cachedBrand = nextCloudLogos[brandDocId];
+      if (
+        cachedBrand &&
+        cachedBrand.url === payloadBrandLogoUrl &&
+        prevBrandPtr &&
+        prevBrandPtr.docId === brandDocId
+      ) {
+        payloadBrandLogoUrl = rawTournamentRef.current.logoUrl!;
+      } else {
+        const compactBrand = await shrinkLegacyLogoIfNeeded(payloadBrandLogoUrl, 320_000);
+        if (compactBrand.length > 440_000) {
+          handleFirestoreError(
+            new Error('Tournament logo exceeds the 440 KB cloud limit. Please choose a smaller image.'),
+            OperationType.WRITE,
+            `team_logos/${brandDocId}`
+          );
+        }
+        nextCloudLogos[brandDocId] = { url: compactBrand, version: versionStamp };
+        const logoPayload: Record<string, string> = {
+          teamId: isLegacyRoot ? TOURNAMENT_BRAND_LOGO_ID : 'brand',
+          logoUrl: compactBrand,
+          updatedAt: nowIso,
+        };
+        if (!isLegacyRoot) {
+          logoPayload.tournamentId = targetId;
+        }
+        logoWritePromises.push(
+          setDoc(doc(db, 'team_logos', brandDocId), logoPayload).catch((err) => {
+            handleFirestoreError(err, OperationType.WRITE, `team_logos/${brandDocId}`);
+          })
+        );
+        payloadBrandLogoUrl = `${CLOUD_LOGO_PREFIX}${brandDocId}?v=${versionStamp}`;
+      }
+    } else if (payloadBrandLogoUrl.startsWith(CLOUD_LOGO_PREFIX)) {
+      // keep existing pointer
+    } else if (
+      !payloadBrandLogoUrl &&
+      prevBrandPtr &&
+      !nextCloudLogos[prevBrandPtr.docId]?.url &&
+      !options?.allowBrandLogoClear
+    ) {
+      payloadBrandLogoUrl = rawTournamentRef.current.logoUrl!;
+    } else if (
+      nextCloudLogos[brandDocId] ||
+      (prevBrandPtr && prevBrandPtr.docId === brandDocId)
+    ) {
+      delete nextCloudLogos[brandDocId];
+      logoDeleteIds.push(brandDocId);
+    }
+
+    // Offload per-team data:image logos
     const payloadTeams: Team[] = await Promise.all(
       sanitizedHydrated.teams.map(async (team) => {
-        const docId = sanitizeLogoDocId(team.id, team.seed);
+        const docId = sanitizeLogoDocId(targetId, team.id || `seed_${team.seed}`, isLegacyRoot);
         const logoVal = (team.logoUrl || '').trim();
         const prevRawTeam = rawTournamentRef.current.teams.find((rt) => rt.id === team.id);
         const prevPtr = parseCloudLogoPointer(prevRawTeam?.logoUrl);
@@ -599,12 +1371,16 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           }
 
           nextCloudLogos[docId] = { url: compactUrl, version: versionStamp };
+          const teamLogoPayload: Record<string, string> = {
+            teamId: (team.id || `seed_${team.seed}`).slice(0, 100),
+            logoUrl: compactUrl,
+            updatedAt: nowIso,
+          };
+          if (!isLegacyRoot) {
+            teamLogoPayload.tournamentId = targetId;
+          }
           logoWritePromises.push(
-            setDoc(doc(db, 'team_logos', docId), {
-              teamId: docId,
-              logoUrl: compactUrl,
-              updatedAt: nowIso,
-            }).catch((err) => {
+            setDoc(doc(db, 'team_logos', docId), teamLogoPayload).catch((err) => {
               handleFirestoreError(err, OperationType.WRITE, `team_logos/${docId}`);
             })
           );
@@ -619,13 +1395,10 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           return { ...team, logoUrl: logoVal };
         }
 
-        // If the team previously had a cloud-logo pointer that hadn't finished hydrating yet
-        // (e.g. offline/quota limit), preserve it unless this save explicitly cleared that team's logo.
         if (!logoVal && prevPtr && !nextCloudLogos[prevPtr.docId]?.url && !canClearUnloaded) {
           return { ...team, logoUrl: prevRawTeam!.logoUrl! };
         }
 
-        // Empty or external http(s) URL: clean up any previously stored cloud-logo doc
         if (nextCloudLogos[docId] || (prevPtr && prevPtr.docId === docId)) {
           delete nextCloudLogos[docId];
           logoDeleteIds.push(docId);
@@ -647,6 +1420,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const rawToSave: TournamentData = {
       ...sanitizedHydrated,
+      logoUrl: payloadBrandLogoUrl,
       teams: payloadTeams,
     };
 
@@ -656,44 +1430,227 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (payloadBytes > 920_000) {
       handleFirestoreError(
         new Error(
-          `Tournament data is ${Math.round(payloadBytes / 1024)} KB, which is too close to the 1 MB cloud database limit.`
+          `Tournament data is ${Math.round(payloadBytes / 1024)} KB, which exceeds the safe cloud document threshold. Reduce match/team count or externalize logos.`
         ),
         OperationType.WRITE,
-        `tournaments/${TOURNAMENT_DOC_ID}`
+        `tournaments/${targetId}`
       );
     }
 
-    // 2. Write compact tournament document to Firestore first
-    const tournamentRef = doc(db, 'tournaments', TOURNAMENT_DOC_ID);
+    const tournamentRef = doc(db, 'tournaments', targetId);
     try {
       await setDoc(tournamentRef, cleanPayload);
       setIsCloudConnected(true);
       setCloudStatus('connected');
       setCloudError(null);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `tournaments/${TOURNAMENT_DOC_ID}`);
+      handleFirestoreError(err, OperationType.WRITE, `tournaments/${targetId}`);
     }
 
-    // 3. Update hydrated local state & compact offline cache once Firestore confirms the write
     cloudLogosRef.current = nextCloudLogos;
     setCloudLogos(nextCloudLogos);
     writeCachedCloudLogos(nextCloudLogos);
     setRawTournament(rawToSave);
+    writeCachedTournament(targetId, rawToSave);
 
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(STORAGE_KEY, serialized);
-      } catch {}
+    if (auth.currentUser?.uid) {
+      const prevCache = readLocalSummaryCache(auth.currentUser.uid);
+      const summary = toTournamentSummary({ ...rawToSave, logoUrl: sanitizedHydrated.logoUrl });
+      const updatedCache = [summary, ...prevCache.filter((item) => item.id !== targetId)];
+      writeLocalSummaryCache(auth.currentUser.uid, updatedCache);
     }
 
-    // 4. Also keep local Express server in sync when running full-stack
     try {
-      await fetch('/api/tournament', {
+      const apiPath =
+        targetId === LEGACY_TOURNAMENT_DOC_ID
+          ? '/api/tournament'
+          : `/api/tournaments/${encodeURIComponent(targetId)}`;
+      await fetch(apiPath, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: serialized,
       });
     } catch {}
+  };
+
+  // Create a brand new multi-tenant tournament owned by the signed-in Firebase user
+  const createTournament = async (input: CreateTournamentInput): Promise<TournamentData> => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !currentUser.emailVerified || !currentUser.email) {
+      throw new Error('Please sign in with Google before creating a tournament.');
+    }
+
+    const newId = generateTournamentSlugId(input.name || 'tournament');
+    const nowIso = new Date().toISOString();
+    const versionStamp = String(Date.now());
+    const ownerEmailLower = currentUser.email.toLowerCase();
+
+    // Enforce creator access control before generating/saving
+    const callerIsSuperAdmin = LEGACY_PRIMARY_EMAILS.includes(ownerEmailLower);
+    if (!callerIsSuperAdmin) {
+      let openAccess = creatorAccessMode === 'open';
+      let approvedSelf = isSelfApprovedCreator;
+      if (!openAccess && !approvedSelf) {
+        try {
+          const [accessSnap, selfSnap] = await Promise.all([
+            getDoc(doc(db, 'app_settings', 'creator_access')).catch(() => null),
+            getDoc(doc(db, 'tournament_creators', ownerEmailLower)).catch(() => null),
+          ]);
+          if (accessSnap?.exists() && (accessSnap.data() as { mode?: string })?.mode === 'open') {
+            openAccess = true;
+          }
+          if (selfSnap?.exists()) {
+            approvedSelf = true;
+          }
+        } catch {}
+      }
+      if (!openAccess && !approvedSelf) {
+        throw new Error(
+          'Tournament creation is currently restricted to approved organizers. Contact the site administrator to request creator access.'
+        );
+      }
+    }
+
+    const overrides: Partial<TournamentData> = {
+      id: newId,
+      name: input.name.trim() || '2026 Championship Tournament',
+      subtitle: input.subtitle?.trim() || 'Live Schedule, Standings & Brackets',
+      classification: input.classification?.trim() || 'Varsity',
+      gender: input.gender?.trim() || 'Open',
+      year: input.year || new Date().getFullYear(),
+      dates: input.dates?.trim() || 'Tournament Dates TBD',
+      location: input.location?.trim() || 'Host City',
+      mainVenue: input.mainVenue?.trim() || 'Main Athletics Complex',
+      venues:
+        input.venues && input.venues.length > 0 ? input.venues : [...DEFAULT_VENUES],
+      theme: sanitizeTheme(input.theme || DEFAULT_TOURNAMENT_THEME),
+      dayLabels: sanitizeDayLabels(input.dayLabels),
+      tiebreakConfig: sanitizeTiebreakConfig(input.tiebreakConfig || DEFAULT_TIEBREAK_CONFIG),
+      rulesContent: sanitizeRulesContent(input.rulesContent || DEFAULT_RULES_CONTENT),
+      logoUrl: '',
+      ownerUid: currentUser.uid,
+      ownerEmail: ownerEmailLower,
+      collaboratorEmails: [],
+      createdAt: nowIso,
+      lastUpdated: nowIso,
+    };
+
+    const generated: TournamentData = input.populateSampleTeams
+      ? createDemoTournament(input.structureConfig.formatMode, input.structureConfig, overrides)
+      : createTournamentFromConfig(
+          input.structureConfig,
+          { ...overrides, isSkeletonMode: true },
+          undefined,
+          false
+        );
+
+    generated.id = newId;
+    generated.ownerUid = currentUser.uid;
+    generated.ownerEmail = ownerEmailLower;
+    generated.collaboratorEmails = [];
+    generated.createdAt = nowIso;
+    generated.lastUpdated = nowIso;
+
+    // Step 1: Write parent tournament document first so security rule Master Gate checks pass
+    const initialClean = JSON.parse(JSON.stringify(generated));
+    try {
+      await setDoc(doc(db, 'tournaments', newId), initialClean);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `tournaments/${newId}`);
+    }
+
+    let finalLogoUrl = (input.logoUrl || '').trim();
+    const hydratedLogo = finalLogoUrl;
+
+    // Step 2: If custom uploaded logo exists, save under /team_logos/{newId}__brand and update pointer
+    if (finalLogoUrl.startsWith('data:image/')) {
+      const compactBrand = await shrinkLegacyLogoIfNeeded(finalLogoUrl, 320_000);
+      const brandDocId = sanitizeLogoDocId(newId, 'brand', false);
+      try {
+        await setDoc(doc(db, 'team_logos', brandDocId), {
+          teamId: 'brand',
+          tournamentId: newId,
+          logoUrl: compactBrand,
+          updatedAt: nowIso,
+        });
+        const pointer = `${CLOUD_LOGO_PREFIX}${brandDocId}?v=${versionStamp}`;
+        finalLogoUrl = pointer;
+        generated.logoUrl = pointer;
+        await setDoc(
+          doc(db, 'tournaments', newId),
+          JSON.parse(JSON.stringify({ ...generated, logoUrl: pointer }))
+        );
+        const nextLogos = {
+          ...cloudLogosRef.current,
+          [brandDocId]: { url: compactBrand, version: versionStamp },
+        };
+        cloudLogosRef.current = nextLogos;
+        setCloudLogos(nextLogos);
+        writeCachedCloudLogos(nextLogos);
+      } catch (err) {
+        console.warn('Could not store uploaded brand logo on creation:', err);
+      }
+    } else if (finalLogoUrl) {
+      generated.logoUrl = finalLogoUrl;
+      await setDoc(
+        doc(db, 'tournaments', newId),
+        JSON.parse(JSON.stringify({ ...generated, logoUrl: finalLogoUrl }))
+      ).catch(() => {});
+    }
+
+    writeCachedTournament(newId, generated);
+    const prevCache = readLocalSummaryCache(currentUser.uid);
+    const summary = toTournamentSummary({ ...generated, logoUrl: hydratedLogo || finalLogoUrl });
+    writeLocalSummaryCache(currentUser.uid, [summary, ...prevCache.filter((x) => x.id !== newId)]);
+
+    try {
+      await fetch(`/api/tournaments/${encodeURIComponent(newId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(generated),
+      });
+    } catch {}
+
+    setRawTournament({ ...generated, logoUrl: hydratedLogo || finalLogoUrl });
+    setOwnedTournaments((prev) => [summary, ...prev.filter((x) => x.id !== newId)]);
+    return generated;
+  };
+
+  const deleteTournament = async (tournamentId: string) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !currentUser.emailVerified) {
+      throw new Error('Sign in required to delete a tournament.');
+    }
+    try {
+      await deleteDoc(doc(db, 'tournaments', tournamentId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `tournaments/${tournamentId}`);
+    }
+
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem(`${STORAGE_KEY_PREFIX}${tournamentId}`);
+        const prevCache = readLocalSummaryCache(currentUser.uid);
+        writeLocalSummaryCache(
+          currentUser.uid,
+          prevCache.filter((item) => item.id !== tournamentId)
+        );
+      } catch {}
+    }
+
+    setOwnedTournaments((prev) => prev.filter((t) => t.id !== tournamentId));
+    setSharedTournaments((prev) => prev.filter((t) => t.id !== tournamentId));
+    setLegacyTournaments((prev) => prev.filter((t) => t.id !== tournamentId));
+
+    try {
+      await fetch(`/api/tournaments/${encodeURIComponent(tournamentId)}`, {
+        method: 'DELETE',
+      });
+    } catch {}
+
+    if (activeTournamentId === tournamentId) {
+      goHome();
+    }
   };
 
   const teamsMap = useMemo(() => {
@@ -712,180 +1669,270 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return map;
   }, [tournament.matches]);
 
-  // Compute standings for all pools
+  // Compute dynamic initial pool standings
   const standingsByPool = useMemo(() => {
-    return {
-      A: calculatePoolStandings('A', tournament.teams, tournament.matches, tournament.format),
-      B: calculatePoolStandings('B', tournament.teams, tournament.matches, tournament.format),
-      C: calculatePoolStandings('C', tournament.teams, tournament.matches, tournament.format),
-      D: calculatePoolStandings('D', tournament.teams, tournament.matches, tournament.format),
+    const struct = tournament.structureConfig || getStructureForFormat(tournament.format);
+    const formatMode =
+      struct.formatMode ||
+      (tournament.format === '20-team' || tournament.format === '16-team'
+        ? 'pool_then_bracket'
+        : tournament.format);
+    const poolLettersSet = new Set<string>();
+
+    const isDirectBracket = formatMode === 'bracket_only' || formatMode === 'double_elimination';
+    const isPoolOnly = formatMode === 'pool_only' || formatMode === 'round_robin_double';
+
+    if (!isDirectBracket) {
+      getPoolLetters(struct.poolCount || 4).forEach((l) => poolLettersSet.add(l));
+    }
+    tournament.teams.forEach((t) => {
+      if (t.pool && t.pool !== 'NONE' && t.pool !== 'DRAW') poolLettersSet.add(t.pool);
+    });
+    tournament.matches
+      .filter((m) => m.stage === 'pool' && m.pool)
+      .forEach((m) => poolLettersSet.add(m.pool!));
+
+    const result: Record<PoolId, TeamStanding[]> = {};
+    const advancement = {
+      champCount: struct.poolAdvanceChampCount ?? 2,
+      consolCount:
+        formatMode === 'pool_placement'
+          ? 20
+          : struct.includeConsolationBracket
+          ? struct.poolAdvanceConsolCount ?? 2
+          : 0,
+      isPoolOnly,
+      isRepoolFormat: formatMode === 'pool_repool_bracket',
     };
-  }, [tournament.teams, tournament.matches, tournament.format]);
 
-  // Automatically advance pool qualifiers to Playoff Brackets ONLY when statistically certain
+    for (const poolId of Array.from(poolLettersSet).sort()) {
+      result[poolId] = calculatePoolStandings(poolId, tournament.teams, tournament.matches, {
+        stage: 'pool',
+        tiebreakConfig: tournament.tiebreakConfig || DEFAULT_TIEBREAK_CONFIG,
+        advancement,
+      });
+    }
+    return result;
+  }, [tournament.teams, tournament.matches, tournament.structureConfig, tournament.format, tournament.tiebreakConfig]);
+
+  // Compute dynamic Stage 2 Re-Pool standings when format includes repools
+  const repoolStandingsByPool = useMemo(() => {
+    const struct = tournament.structureConfig;
+    const repoolIds = new Set<string>();
+    struct?.repools?.forEach((rp) => repoolIds.add(rp.id));
+    tournament.matches
+      .filter((m) => m.stage === 'repool' && m.pool)
+      .forEach((m) => repoolIds.add(m.pool!));
+
+    const result: Record<PoolId, TeamStanding[]> = {};
+    for (const rpId of Array.from(repoolIds).sort()) {
+      const rpDef = struct?.repools?.find((r) => r.id === rpId);
+      const champCount =
+        rpDef?.tier === 'consolation'
+          ? 2
+          : (struct?.repoolChampPoolCount || 2) === 1
+          ? 4
+          : 2;
+      result[rpId] = calculatePoolStandings(rpId, tournament.teams, tournament.matches, {
+        stage: 'repool',
+        tiebreakConfig: tournament.tiebreakConfig || DEFAULT_TIEBREAK_CONFIG,
+        advancement: {
+          champCount,
+          consolCount: 0,
+          isRepoolStage: true,
+        },
+      });
+    }
+    return result;
+  }, [tournament.teams, tournament.matches, tournament.structureConfig, tournament.tiebreakConfig]);
+
+  // Generalized auto-advancement for pools -> repools -> bracket rounds -> finals/bronze & BYEs
   useEffect(() => {
-    const s = standingsByPool;
+    if (!activeTournamentId || !isAdmin || tournament.matches.length === 0) return;
 
-    // Helper: only return teamId if team has statistically clinched that exact seed, or pool is 100% complete
-    const getClinchedTeamId = (poolId: PoolId, targetRank: number): string => {
-      const poolMatches = tournament.matches.filter((m) => m.pool === poolId && m.stage === 'pool');
-      const allComplete = poolMatches.length > 0 && poolMatches.every((m) => m.status === 'final');
-
-      const teamStanding = s[poolId]?.[targetRank - 1];
-      if (!teamStanding) return 'TBD';
-
-      // If all matches in pool are complete, final rank is certain
-      if (allComplete) {
-        return teamStanding.teamId;
+    const getClinchedFromPool = (
+      poolMap: Record<PoolId, TeamStanding[]>,
+      stage: 'pool' | 'repool',
+      poolId?: string,
+      rank?: number
+    ): string => {
+      if (!poolId || !rank) return 'TBD';
+      const relevantMatches = tournament.matches.filter(
+        (m) => m.pool === poolId && m.stage === stage
+      );
+      if (relevantMatches.length === 0) return 'TBD';
+      const allComplete = relevantMatches.every((m) => m.status === 'final');
+      const standing = poolMap[poolId]?.[rank - 1];
+      if (!standing) return 'TBD';
+      if (allComplete || standing.clinchedRank === rank) {
+        return standing.teamId;
       }
-
-      // If intermediate, check if team has clinched this exact rank
-      if (teamStanding.clinchedRank === targetRank) {
-        return teamStanding.teamId;
-      }
-
       return 'TBD';
     };
 
-    const a1 = getClinchedTeamId('A', 1);
-    const a2 = getClinchedTeamId('A', 2);
-    const a3 = getClinchedTeamId('A', 3);
-    const a4 = getClinchedTeamId('A', 4);
-
-    const b1 = getClinchedTeamId('B', 1);
-    const b2 = getClinchedTeamId('B', 2);
-    const b3 = getClinchedTeamId('B', 3);
-    const b4 = getClinchedTeamId('B', 4);
-
-    const c1 = getClinchedTeamId('C', 1);
-    const c2 = getClinchedTeamId('C', 2);
-    const c3 = getClinchedTeamId('C', 3);
-    const c4 = getClinchedTeamId('C', 4);
-
-    const d1 = getClinchedTeamId('D', 1);
-    const d2 = getClinchedTeamId('D', 2);
-    const d3 = getClinchedTeamId('D', 3);
-    const d4 = getClinchedTeamId('D', 4);
-
-    let hasChanges = false;
-    const updatedMatches = tournament.matches.map((match) => {
-      let t1 = match.team1Id;
-      let t2 = match.team2Id;
-
-      // Consolation QF
-      if (match.id === 'CQF-1') {
-        t1 = a3 || 'TBD';
-        t2 = b4 || 'TBD';
-      } else if (match.id === 'CQF-2') {
-        t1 = d3 || 'TBD';
-        t2 = c4 || 'TBD';
-      } else if (match.id === 'CQF-3') {
-        t1 = c3 || 'TBD';
-        t2 = d4 || 'TBD';
-      } else if (match.id === 'CQF-4') {
-        t1 = b3 || 'TBD';
-        t2 = a4 || 'TBD';
+    const resolveSource = (
+      src: MatchSourceSpec | undefined,
+      currentMatches: Match[]
+    ): string | null => {
+      if (!src) return null;
+      if (src.type === 'bye') return 'BYE';
+      if (src.type === 'seed') {
+        const found = tournament.teams.find((t) => t.seed === src.seed);
+        return found ? found.id : 'TBD';
       }
-      // Championship QF
-      else if (match.id === 'HQF-1') {
-        t1 = a1 || 'TBD';
-        t2 = b2 || 'TBD';
-      } else if (match.id === 'HQF-2') {
-        t1 = d1 || 'TBD';
-        t2 = c2 || 'TBD';
-      } else if (match.id === 'HQF-3') {
-        t1 = c1 || 'TBD';
-        t2 = d2 || 'TBD';
-      } else if (match.id === 'HQF-4') {
-        t1 = b1 || 'TBD';
-        t2 = a2 || 'TBD';
+      if (src.type === 'pool_rank') {
+        return getClinchedFromPool(standingsByPool, 'pool', src.poolId, src.rank);
       }
-
-      if (t1 !== match.team1Id || t2 !== match.team2Id) {
-        hasChanges = true;
-        return { ...match, team1Id: t1, team2Id: t2 };
+      if (src.type === 'repool_rank') {
+        return getClinchedFromPool(repoolStandingsByPool, 'repool', src.poolId, src.rank);
       }
-      return match;
-    });
-
-    // Advance semifinal winners
-    const getWinner = (mId: string) => {
-      const m = updatedMatches.find((x) => x.id === mId);
-      return m?.status === 'final' ? m.winnerId : 'TBD';
-    };
-    const getLoser = (mId: string) => {
-      const m = updatedMatches.find((x) => x.id === mId);
-      return m?.status === 'final' ? m.loserId : 'TBD';
+      if (src.type === 'match_winner') {
+        const refMatch = currentMatches.find((m) => m.id === src.matchId);
+        return refMatch?.status === 'final' ? refMatch.winnerId || 'TBD' : 'TBD';
+      }
+      if (src.type === 'match_loser') {
+        const refMatch = currentMatches.find((m) => m.id === src.matchId);
+        return refMatch?.status === 'final' ? refMatch.loserId || 'TBD' : 'TBD';
+      }
+      return null;
     };
 
-    const finalMatches = updatedMatches.map((match) => {
-      let t1 = match.team1Id;
-      let t2 = match.team2Id;
-
-      if (match.id === 'CSF-1') {
-        t1 = getWinner('CQF-1') || 'TBD';
-        t2 = getWinner('CQF-2') || 'TBD';
-      } else if (match.id === 'CSF-2') {
-        t1 = getWinner('CQF-3') || 'TBD';
-        t2 = getWinner('CQF-4') || 'TBD';
-      } else if (match.id === 'HSF-1') {
-        t1 = getWinner('HQF-1') || 'TBD';
-        t2 = getWinner('HQF-2') || 'TBD';
-      } else if (match.id === 'HSF-2') {
-        t1 = getWinner('HQF-3') || 'TBD';
-        t2 = getWinner('HQF-4') || 'TBD';
-      } else if (match.id === 'CFIN') {
-        t1 = getWinner('CSF-1') || 'TBD';
-        t2 = getWinner('CSF-2') || 'TBD';
-      } else if (match.id === 'BRONZE') {
-        t1 = getLoser('HSF-1') || 'TBD';
-        t2 = getLoser('HSF-2') || 'TBD';
-      } else if (match.id === 'GOLD') {
-        t1 = getWinner('HSF-1') || 'TBD';
-        t2 = getWinner('HSF-2') || 'TBD';
+    const resolveLegacyPair = (
+      matchId: string,
+      currentMatches: Match[]
+    ): [string, string] | null => {
+      const legacyPoolMap: Record<string, [[string, number], [string, number]]> = {
+        'CQF-1': [['A', 3], ['B', 4]],
+        'CQF-2': [['D', 3], ['C', 4]],
+        'CQF-3': [['C', 3], ['D', 4]],
+        'CQF-4': [['B', 3], ['A', 4]],
+        'HQF-1': [['A', 1], ['B', 2]],
+        'HQF-2': [['D', 1], ['C', 2]],
+        'HQF-3': [['C', 1], ['D', 2]],
+        'HQF-4': [['B', 1], ['A', 2]],
+      };
+      if (legacyPoolMap[matchId]) {
+        const [[p1, r1], [p2, r2]] = legacyPoolMap[matchId];
+        return [
+          getClinchedFromPool(standingsByPool, 'pool', p1, r1),
+          getClinchedFromPool(standingsByPool, 'pool', p2, r2),
+        ];
       }
+      const getW = (id: string) => {
+        const m = currentMatches.find((x) => x.id === id);
+        return m?.status === 'final' ? m.winnerId || 'TBD' : 'TBD';
+      };
+      const getL = (id: string) => {
+        const m = currentMatches.find((x) => x.id === id);
+        return m?.status === 'final' ? m.loserId || 'TBD' : 'TBD';
+      };
+      const legacyMatchMap: Record<string, [string, string]> = {
+        'CSF-1': [getW('CQF-1'), getW('CQF-2')],
+        'CSF-2': [getW('CQF-3'), getW('CQF-4')],
+        'HSF-1': [getW('HQF-1'), getW('HQF-2')],
+        'HSF-2': [getW('HQF-3'), getW('HQF-4')],
+        CFIN: [getW('CSF-1'), getW('CSF-2')],
+        BRONZE: [getL('HSF-1'), getL('HSF-2')],
+        GOLD: [getW('HSF-1'), getW('HSF-2')],
+      };
+      return legacyMatchMap[matchId] || null;
+    };
 
-      if (t1 !== match.team1Id || t2 !== match.team2Id) {
-        hasChanges = true;
-        return { ...match, team1Id: t1, team2Id: t2 };
-      }
-      return match;
-    });
+    let working = tournament.matches.map((m) => ({ ...m }));
+    let anyChanged = false;
 
-    if (hasChanges && isAdmin) {
-      saveTournament({ ...tournament, matches: finalMatches });
+    for (let pass = 0; pass < 6; pass++) {
+      let passChanged = false;
+      working = working.map((m) => {
+        let nextT1 = m.team1Id;
+        let nextT2 = m.team2Id;
+        let nextStatus = m.status;
+        let nextWinner = m.winnerId;
+        let nextLoser = m.loserId;
+        let nextS1 = m.team1SetsWon;
+        let nextS2 = m.team2SetsWon;
+
+        if (m.sourceTeam1 || m.sourceTeam2) {
+          const r1 = resolveSource(m.sourceTeam1, working);
+          const r2 = resolveSource(m.sourceTeam2, working);
+          if (r1 !== null) nextT1 = r1;
+          if (r2 !== null) nextT2 = r2;
+        } else {
+          const legacy = resolveLegacyPair(m.id, working);
+          if (legacy) {
+            nextT1 = legacy[0];
+            nextT2 = legacy[1];
+          }
+        }
+
+        if (nextT1 === 'BYE' && nextT2 === 'BYE') {
+          nextStatus = 'final';
+          nextWinner = 'BYE';
+          nextLoser = 'BYE';
+          nextS1 = 0;
+          nextS2 = 0;
+        } else if (nextT1 === 'BYE' && nextT2 !== 'TBD' && nextT2 !== 'BYE') {
+          nextStatus = 'final';
+          nextWinner = nextT2;
+          nextLoser = 'BYE';
+          nextS1 = 0;
+          nextS2 = 1;
+        } else if (nextT2 === 'BYE' && nextT1 !== 'TBD' && nextT1 !== 'BYE') {
+          nextStatus = 'final';
+          nextWinner = nextT1;
+          nextLoser = 'BYE';
+          nextS1 = 1;
+          nextS2 = 0;
+        }
+
+        if (
+          nextT1 !== m.team1Id ||
+          nextT2 !== m.team2Id ||
+          nextStatus !== m.status ||
+          nextWinner !== m.winnerId ||
+          nextLoser !== m.loserId
+        ) {
+          passChanged = true;
+          anyChanged = true;
+          return {
+            ...m,
+            team1Id: nextT1,
+            team2Id: nextT2,
+            status: nextStatus,
+            winnerId: nextWinner,
+            loserId: nextLoser,
+            team1SetsWon: nextS1,
+            team2SetsWon: nextS2,
+          };
+        }
+        return m;
+      });
+      if (!passChanged) break;
     }
-  }, [standingsByPool, isAdmin]);
+
+    if (anyChanged) {
+      const sig = working
+        .map((m) => `${m.id}:${m.team1Id}:${m.team2Id}:${m.status}:${m.winnerId || ''}`)
+        .join('|');
+      if (sig !== lastAutoAdvanceSigRef.current) {
+        lastAutoAdvanceSigRef.current = sig;
+        saveTournament({ ...tournament, matches: working }).catch((e) =>
+          console.warn('Auto-advance save notice:', e)
+        );
+      }
+    }
+  }, [activeTournamentId, standingsByPool, repoolStandingsByPool, isAdmin, tournament.teams, tournament.matches]);
 
   const loginWithGoogle = async (): Promise<boolean> => {
     setLoginError(null);
-    isVerifyingLoginRef.current = true;
     try {
       const result = await signInWithPopup(auth, googleProvider);
       const user = result.user;
-      const { authorized, isPrimary, quotaExceeded } = await checkConvenorAuthorization(user);
-
-      if (!authorized) {
-        const signedInEmail = user?.email || 'unknown account';
-        await signOut(auth).catch(() => {});
-        isAdminRef.current = false;
-        setIsAdmin(false);
-        setIsPrimaryAdmin(false);
-        setConvenorEmail(null);
-        setConvenorUid(null);
-        setLoginError(
-          quotaExceeded
-            ? 'Unable to verify co-convenor permissions because the cloud database daily quota has been reached. Try again tomorrow or upgrade the database plan.'
-            : `Access denied for ${signedInEmail}. Ask the primary convenor (${AUTHORIZED_CONVENOR_EMAIL}) to grant this Google account co-convenor access.`
-        );
+      if (!user || !user.emailVerified) {
+        setLoginError('Please use a Google account with a verified email address.');
         return false;
       }
-
-      isAdminRef.current = true;
-      setIsAdmin(true);
-      setIsPrimaryAdmin(isPrimary);
-      setConvenorEmail(user.email || null);
-      setConvenorUid(user.uid);
+      setAuthUser(user);
       return true;
     } catch (err: any) {
       const code = err?.code || '';
@@ -899,37 +1946,107 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setLoginError(err?.message || 'Google sign-in failed. Please try again.');
       }
       return false;
-    } finally {
-      isVerifyingLoginRef.current = false;
     }
   };
 
   const logout = async () => {
     setLoginError(null);
-    isAdminRef.current = false;
     try {
       await signOut(auth);
     } catch (err) {
       console.warn('Error signing out:', err);
     }
+    setAuthUser(null);
+    setLegacyCoConvenors([]);
+    setIsLegacyDelegatedConvenor(false);
+    setApprovedCreators([]);
+    setIsSelfApprovedCreator(false);
+  };
+
+  const setCreatorAccessMode = async (
+    mode: CreatorAccessMode
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the site administrator can change creator access policy.' };
+    }
     try {
-      sessionStorage.removeItem('ofsaa_convenor_session');
-      localStorage.removeItem('ofsaa_admin_token');
-      localStorage.removeItem('ofsaa_convenor_session');
-    } catch {}
-    setIsAdmin(false);
-    setIsPrimaryAdmin(false);
-    setConvenorEmail(null);
-    setConvenorUid(null);
-    setCoConvenors([]);
+      await setDoc(doc(db, 'app_settings', 'creator_access'), {
+        mode,
+        updatedAt: new Date().toISOString(),
+      });
+      setCreatorAccessModeState(mode);
+      setCreatorControlError(null);
+      return { ok: true };
+    } catch (err) {
+      const msg = extractSaveErrorMessage(err);
+      return {
+        ok: false,
+        error: msg.includes('permission') || msg.includes('insufficient')
+          ? 'Missing Firestore permission. Deploy the updated firestore.rules in Firebase Console.'
+          : msg,
+      };
+    }
+  };
+
+  const addApprovedCreator = async (
+    rawEmail: string,
+    rawLabel?: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the site administrator can approve tournament creators.' };
+    }
+    const email = rawEmail.trim().toLowerCase();
+    const label = (rawLabel || '').trim().slice(0, 80);
+    if (!email || email.length > 128 || !EMAIL_REGEX.test(email)) {
+      return { ok: false, error: 'Please enter a valid Google email address.' };
+    }
+    if (LEGACY_PRIMARY_EMAILS.includes(email)) {
+      return { ok: false, error: `${email} is already a site Super Admin.` };
+    }
+    const payload: ApprovedCreator = {
+      email,
+      ...(label ? { label } : {}),
+      addedBy: userEmailLower,
+      addedAt: new Date().toISOString(),
+    };
+    try {
+      await setDoc(doc(db, 'tournament_creators', email), payload);
+      setCreatorControlError(null);
+      return { ok: true };
+    } catch (err) {
+      const msg = extractSaveErrorMessage(err);
+      return {
+        ok: false,
+        error: msg.includes('permission') || msg.includes('insufficient')
+          ? 'Missing Firestore permission. Deploy the updated firestore.rules in Firebase Console.'
+          : msg,
+      };
+    }
+  };
+
+  const removeApprovedCreator = async (
+    rawEmail: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the site administrator can revoke creator access.' };
+    }
+    const email = rawEmail.trim().toLowerCase();
+    try {
+      await deleteDoc(doc(db, 'tournament_creators', email));
+      setCreatorControlError(null);
+      return { ok: true };
+    } catch (err) {
+      const msg = extractSaveErrorMessage(err);
+      return { ok: false, error: msg };
+    }
   };
 
   const addCoConvenor = async (
     rawEmail: string,
     rawLabel?: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!isPrimaryConvenorUser(auth.currentUser)) {
-      return { ok: false, error: 'Only the primary convenor can manage co-convenor access.' };
+    if (!isOwnerOfCurrent) {
+      return { ok: false, error: 'Only the tournament owner can invite co-convenors.' };
     }
     const email = rawEmail.trim().toLowerCase();
     const label = (rawLabel || '').trim().slice(0, 80);
@@ -937,43 +2054,71 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!email || email.length > 128 || !EMAIL_REGEX.test(email)) {
       return { ok: false, error: 'Please enter a valid Google email address.' };
     }
-    if (email === AUTHORIZED_CONVENOR_EMAIL) {
-      return { ok: false, error: `${email} is already the primary convenor account.` };
+    if (email === userEmailLower) {
+      return { ok: false, error: `${email} is already the tournament owner.` };
     }
 
-    const payload: CoConvenor = {
-      email,
-      ...(label ? { label } : {}),
-      addedBy: AUTHORIZED_CONVENOR_EMAIL,
-      addedAt: new Date().toISOString(),
-    };
-
-    try {
-      await setDoc(doc(db, 'convenors', email), payload);
-      return { ok: true };
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `convenors/${email}`);
+    // Legacy tournament path without ownerUid uses /convenors/{email}
+    if (!rawTournament.ownerUid && activeTournamentId === LEGACY_TOURNAMENT_DOC_ID) {
+      const payload: CoConvenor = {
+        email,
+        ...(label ? { label } : {}),
+        addedBy: userEmailLower || 'brentnevills@gmail.com',
+        addedAt: new Date().toISOString(),
+      };
+      try {
+        await setDoc(doc(db, 'convenors', email), payload);
+        return { ok: true };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `convenors/${email}`);
+        return { ok: false, error: extractSaveErrorMessage(err) };
+      }
     }
+
+    const currentList = tournament.collaboratorEmails || [];
+    if (currentList.includes(email)) {
+      return { ok: false, error: `${email} already has co-convenor access.` };
+    }
+    if (currentList.length >= 20) {
+      return { ok: false, error: 'Maximum of 20 co-convenors per tournament reached.' };
+    }
+
+    await saveTournament({
+      ...tournament,
+      collaboratorEmails: [...currentList, email],
+    });
+    return { ok: true };
   };
 
   const removeCoConvenor = async (rawEmail: string) => {
-    if (!isPrimaryConvenorUser(auth.currentUser)) {
+    if (!isOwnerOfCurrent) {
       handleFirestoreError(
-        new Error('Only the primary convenor can revoke co-convenor access.'),
+        new Error('Only the tournament owner can revoke co-convenor access.'),
         OperationType.DELETE,
-        `convenors/${rawEmail}`
+        `tournaments/${activeTournamentId || ''}`
       );
     }
     const email = rawEmail.trim().toLowerCase();
-    try {
-      await deleteDoc(doc(db, 'convenors', email));
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `convenors/${email}`);
+    if (!rawTournament.ownerUid && activeTournamentId === LEGACY_TOURNAMENT_DOC_ID) {
+      try {
+        await deleteDoc(doc(db, 'convenors', email));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `convenors/${email}`);
+      }
+      return;
     }
+
+    const updated = (tournament.collaboratorEmails || []).filter((e) => e !== email);
+    await saveTournament({
+      ...tournament,
+      collaboratorEmails: updated,
+    });
   };
 
   const updateTeam = async (teamId: string, updates: Partial<Team>) => {
-    const updatedTeams = tournament.teams.map((t) => (t.id === teamId ? { ...t, ...updates } : t));
+    const updatedTeams = tournament.teams.map((t) =>
+      t.id === teamId ? { ...t, ...updates } : t
+    );
     await saveTournament(
       { ...tournament, teams: updatedTeams },
       { allowLogoClearForTeamIds: updates.logoUrl !== undefined ? [teamId] : [] }
@@ -985,12 +2130,11 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!currentTeam) return;
 
     const targetSeed = newSeed !== undefined ? newSeed : currentTeam.seed;
+    const poolCount = tournament.structureConfig?.poolCount || 4;
 
     if (targetSeed !== currentTeam.seed) {
       const otherTeam = tournament.teams.find((t) => t.seed === targetSeed && t.id !== teamId);
       if (otherTeam) {
-        // Swap: otherTeam slot gets the updated currentTeam info (and targetSeed)
-        // currentTeam slot gets otherTeam's previous school info (and oldSeed)
         const updatedTeams = tournament.teams.map((t) => {
           if (t.id === otherTeam.id) {
             return {
@@ -1026,8 +2170,15 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     }
 
-    // No seed swap needed (seed unchanged or unassigned)
-    const fallbackSlot = newSeed !== undefined ? getPoolAndSlotForSeed(newSeed, tournament.format) : null;
+    const curMode = tournament.structureConfig?.formatMode || tournament.format;
+    const isDirectBracket = curMode === 'bracket_only' || curMode === 'double_elimination';
+    const isPowerPool = curMode === 'power_pools_bracket';
+    const fallbackSlot =
+      newSeed !== undefined
+        ? isDirectBracket
+          ? { pool: 'DRAW', slot: `#${newSeed}` }
+          : getPoolAndSlotForSeed(newSeed, tournament.teams.length, poolCount, isPowerPool)
+        : null;
     const updatedTeams = tournament.teams.map((t) => {
       if (t.id === teamId) {
         return {
@@ -1051,8 +2202,8 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!currentTeam || currentTeam.seed === newSeed) return;
 
     const otherTeam = tournament.teams.find((t) => t.seed === newSeed && t.id !== teamId);
+    const poolCount = tournament.structureConfig?.poolCount || 4;
 
-    // Swap school identity data so each school assumes the correct seed and pool slot position
     if (otherTeam) {
       const updatedTeams = tournament.teams.map((t) => {
         if (t.id === currentTeam.id) {
@@ -1083,9 +2234,16 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
       await saveTournament({ ...tournament, teams: updatedTeams });
     } else {
-      const slotInfo = getPoolAndSlotForSeed(newSeed, tournament.format);
+      const curMode = tournament.structureConfig?.formatMode || tournament.format;
+      const isDirectBracket = curMode === 'bracket_only' || curMode === 'double_elimination';
+      const isPowerPool = curMode === 'power_pools_bracket';
+      const slotInfo = isDirectBracket
+        ? { pool: 'DRAW', slot: `#${newSeed}` }
+        : getPoolAndSlotForSeed(newSeed, tournament.teams.length, poolCount, isPowerPool);
       const updatedTeams = tournament.teams.map((t) =>
-        t.id === teamId ? { ...t, seed: newSeed, pool: slotInfo.pool, poolSlot: slotInfo.slot } : t
+        t.id === teamId
+          ? { ...t, seed: newSeed, pool: slotInfo.pool, poolSlot: slotInfo.slot }
+          : t
       );
       await saveTournament({ ...tournament, teams: updatedTeams });
     }
@@ -1096,6 +2254,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     teamNickname?: string;
     association?: string;
     seed?: number;
+    pool?: PoolId;
     logoUrl?: string;
     accentColor?: string;
     isQualified?: boolean;
@@ -1112,14 +2271,12 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!targetTeam) {
       targetTeam = tournament.teams.find((t) => !t.isQualified || t.name.includes('TBD'));
     }
-    if (!targetTeam && tournament.teams.length > 0) {
-      targetTeam = tournament.teams[tournament.teams.length - 1];
-    }
 
     if (targetTeam) {
-      // If target seed was already qualified and chosen specifically, swap with another placeholder
       if (targetTeam.isQualified && targetSeed) {
-        const placeholder = tournament.teams.find((t) => !t.isQualified && t.id !== targetTeam!.id);
+        const placeholder = tournament.teams.find(
+          (t) => !t.isQualified && t.id !== targetTeam!.id
+        );
         if (placeholder) {
           const updatedTeams = tournament.teams.map((t) => {
             if (t.id === targetTeam!.id) {
@@ -1128,9 +2285,10 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                 schoolName: trimmedSchool,
                 teamNickname: nickname,
                 name: fullName,
-                association: teamData.association || 'SWOSSAA',
+                association: teamData.association || 'Open Division',
                 logoUrl: teamData.logoUrl || '',
-                accentColor: teamData.accentColor || '#0b2341',
+                accentColor:
+                  teamData.accentColor || tournament.theme?.primary || '#0b2341',
                 isQualified: teamData.isQualified !== false,
               };
             }
@@ -1160,16 +2318,75 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             schoolName: trimmedSchool,
             teamNickname: nickname,
             name: fullName,
-            association: teamData.association || 'SWOSSAA',
+            association: teamData.association || 'Open Division',
             logoUrl: teamData.logoUrl || '',
-            accentColor: teamData.accentColor || '#0b2341',
+            accentColor:
+              teamData.accentColor || tournament.theme?.primary || '#0b2341',
             isQualified: teamData.isQualified !== false,
           };
         }
         return t;
       });
       await saveTournament({ ...tournament, teams: updatedTeams });
+      return;
     }
+
+    await addCustomTeam(teamData);
+  };
+
+  const addCustomTeam = async (teamData: {
+    schoolName: string;
+    teamNickname?: string;
+    association?: string;
+    pool?: PoolId;
+    logoUrl?: string;
+    accentColor?: string;
+    isQualified?: boolean;
+  }) => {
+    if (tournament.teams.length >= 64) {
+      throw new Error('Maximum limit of 64 teams reached.');
+    }
+    const nextSeed =
+      tournament.teams.reduce((max, t) => Math.max(max, t.seed), 0) + 1;
+    const poolLetters = Object.keys(standingsByPool);
+    const curMode = tournament.structureConfig?.formatMode || tournament.format;
+    const isDirectBracket = curMode === 'bracket_only' || curMode === 'double_elimination';
+    const chosenPool =
+      teamData.pool || (isDirectBracket ? 'DRAW' : poolLetters[0] || 'A');
+    const samePoolCount = tournament.teams.filter((t) => t.pool === chosenPool).length;
+    const poolSlot =
+      chosenPool === 'DRAW' || chosenPool === 'NONE'
+        ? `#${nextSeed}`
+        : `${chosenPool}${samePoolCount + 1}`;
+    const trimmedSchool = teamData.schoolName.trim();
+    const nickname = (teamData.teamNickname || '').trim();
+    const fullName = nickname ? `${trimmedSchool} ${nickname}` : trimmedSchool;
+    const palette = TEAM_COLOR_PALETTES[(nextSeed - 1) % TEAM_COLOR_PALETTES.length];
+    const uniqueId = `T-${Date.now().toString(36).slice(-4)}-${nextSeed}`;
+
+    const newTeam: Team = {
+      id: uniqueId,
+      seed: nextSeed,
+      pool: chosenPool,
+      poolSlot,
+      name: fullName,
+      schoolName: trimmedSchool,
+      teamNickname: nickname,
+      association: teamData.association || 'Open Division',
+      logoUrl: teamData.logoUrl || '',
+      accentColor: teamData.accentColor || palette.primary,
+      isQualified: teamData.isQualified !== false,
+    };
+
+    const nextStruct = tournament.structureConfig
+      ? { ...tournament.structureConfig, teamCount: tournament.teams.length + 1 }
+      : undefined;
+
+    await saveTournament({
+      ...tournament,
+      ...(nextStruct ? { structureConfig: nextStruct } : {}),
+      teams: [...tournament.teams, newTeam],
+    });
   };
 
   const removeTeam = async (teamId: string) => {
@@ -1188,7 +2405,42 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
       return t;
     });
-    await saveTournament({ ...tournament, teams: updatedTeams }, { allowLogoClearForTeamIds: [teamId] });
+    await saveTournament(
+      { ...tournament, teams: updatedTeams },
+      { allowLogoClearForTeamIds: [teamId] }
+    );
+  };
+
+  const deleteTeamById = async (teamId: string) => {
+    if (tournament.teams.length <= 2) {
+      throw new Error('Tournament must have at least 2 team slots.');
+    }
+    const remaining = tournament.teams
+      .filter((t) => t.id !== teamId)
+      .sort((a, b) => a.seed - b.seed)
+      .map((t, idx) => ({ ...t, seed: idx + 1 }));
+
+    const updatedMatches = tournament.matches.map((m) => ({
+      ...m,
+      team1Id: m.team1Id === teamId ? 'TBD' : m.team1Id,
+      team2Id: m.team2Id === teamId ? 'TBD' : m.team2Id,
+      winnerId: m.winnerId === teamId ? undefined : m.winnerId,
+      loserId: m.loserId === teamId ? undefined : m.loserId,
+    }));
+
+    const nextStruct = tournament.structureConfig
+      ? { ...tournament.structureConfig, teamCount: remaining.length }
+      : undefined;
+
+    await saveTournament(
+      {
+        ...tournament,
+        ...(nextStruct ? { structureConfig: nextStruct } : {}),
+        teams: remaining,
+        matches: updatedMatches,
+      },
+      { allowLogoClearForTeamIds: [teamId] }
+    );
   };
 
   const updateMatchScore = async (
@@ -1201,15 +2453,15 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const updatedMatches = tournament.matches.map((m) => {
       if (m.id !== matchId) return m;
 
-      const calc = calculateSetsAndPoints({ ...m, sets });
+      const calc = calculateSetsAndPoints({ ...m, sets, status });
       return {
         ...m,
         sets,
         status,
         team1SetsWon: calc.team1Sets,
         team2SetsWon: calc.team2Sets,
-        winnerId: calc.winnerId,
-        loserId: calc.loserId,
+        winnerId: status === 'final' ? calc.winnerId : undefined,
+        loserId: status === 'final' ? calc.loserId : undefined,
         notes: notes !== undefined ? notes : m.notes,
         court: court !== undefined ? court : m.court,
       };
@@ -1221,27 +2473,92 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const updateMatch = async (matchId: string, updates: Partial<Match>) => {
     const updatedMatches = tournament.matches.map((m) => {
       if (m.id !== matchId) return m;
-      return { ...m, ...updates };
+      const merged = { ...m, ...updates };
+      if (updates.day !== undefined && !updates.dayLabel) {
+        merged.dayLabel =
+          tournament.dayLabels?.find((d) => d.day === updates.day)?.label || `Day ${updates.day}`;
+      }
+      if ((updates.sets || updates.bestOf || updates.status) && merged.status === 'final') {
+        const calc = calculateSetsAndPoints(merged);
+        merged.team1SetsWon = calc.team1Sets;
+        merged.team2SetsWon = calc.team2Sets;
+        merged.winnerId = calc.winnerId;
+        merged.loserId = calc.loserId;
+      }
+      return merged;
     });
+    await saveTournament({ ...tournament, matches: updatedMatches });
+  };
+
+  const addCustomMatch = async (matchData: {
+    stage: Match['stage'];
+    pool?: string;
+    name?: string;
+    day: number;
+    time: string;
+    court: string;
+    team1Id: string;
+    team2Id: string;
+    bestOf: 3 | 5;
+    roundName?: string;
+    bracketSide?: 'championship' | 'consolation';
+    roundIndex?: number;
+  }) => {
+    if (tournament.matches.length >= 320) {
+      throw new Error('Maximum match limit (320) reached.');
+    }
+    const nextNum = tournament.matches.length + 1;
+    const id = `CUSTOM-${Date.now().toString(36).slice(-4)}-${nextNum}`;
+    const dayLabel =
+      tournament.dayLabels?.find((d) => d.day === matchData.day)?.label ||
+      `Day ${matchData.day}`;
+
+    const newMatch: Match = {
+      id,
+      stage: matchData.stage,
+      pool: matchData.pool,
+      matchNumber: `M${nextNum}`,
+      name: matchData.name || undefined,
+      day: matchData.day,
+      dayLabel,
+      time: matchData.time || '9:00 AM',
+      court: matchData.court || tournament.venues[0] || 'Court 1',
+      team1Id: matchData.team1Id || 'TBD',
+      team2Id: matchData.team2Id || 'TBD',
+      bestOf: matchData.bestOf || 3,
+      bracketSide: matchData.bracketSide,
+      roundIndex: matchData.roundIndex,
+      roundName: matchData.roundName,
+      status: 'scheduled',
+      sets: [],
+    };
+
+    await saveTournament({
+      ...tournament,
+      matches: [...tournament.matches, newMatch],
+    });
+  };
+
+  const deleteMatch = async (matchId: string) => {
+    const updatedMatches = tournament.matches.filter((m) => m.id !== matchId);
     await saveTournament({ ...tournament, matches: updatedMatches });
   };
 
   const updateMatchCourt = async (matchId: string, court: string) => {
-    const updatedMatches = tournament.matches.map((m) => {
-      if (m.id !== matchId) return m;
-      return { ...m, court };
-    });
+    const updatedMatches = tournament.matches.map((m) =>
+      m.id === matchId ? { ...m, court } : m
+    );
     await saveTournament({ ...tournament, matches: updatedMatches });
   };
 
   const updateVenues = async (newVenues: string[], applyToMatches: boolean = false) => {
-    const oldVenues = tournament.venues && tournament.venues.length > 0 ? tournament.venues : DEFAULT_VENUES;
+    const oldVenues =
+      tournament.venues && tournament.venues.length > 0 ? tournament.venues : DEFAULT_VENUES;
     let updatedMatches = tournament.matches;
 
     if (applyToMatches) {
       updatedMatches = assignDefaultCourts(tournament.matches, newVenues);
     } else {
-      // Create migration map for any renamed venues (e.g. 'Gym 1' -> 'UCC Main Gym')
       const renameMap = new Map<string, string>();
       oldVenues.forEach((oldV, idx) => {
         const newV = newVenues[idx];
@@ -1269,6 +2586,17 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     await saveTournament({ ...tournament, venues: v, matches: updatedMatches });
   };
 
+  const updateDayLabels = async (dayLabels: DayConfig[], syncMatches: boolean = true) => {
+    const cleanDays = sanitizeDayLabels(dayLabels);
+    const updatedMatches = syncMatches
+      ? tournament.matches.map((m) => {
+          const matchedDay = cleanDays.find((d) => d.day === m.day);
+          return matchedDay ? { ...m, dayLabel: matchedDay.label } : m;
+        })
+      : tournament.matches;
+    await saveTournament({ ...tournament, dayLabels: cleanDays, matches: updatedMatches });
+  };
+
   const resetMatchScore = async (matchId: string) => {
     const updatedMatches = tournament.matches.map((m) => {
       if (m.id !== matchId) return m;
@@ -1287,18 +2615,82 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     await saveTournament({ ...tournament, matches: updatedMatches });
   };
 
+  const applyTournamentFormatConfig = async (
+    config: TournamentStructureConfig,
+    preserveTeams: boolean = true
+  ) => {
+    lastAutoAdvanceSigRef.current = '';
+    const nextTournament = createTournamentFromConfig(
+      config,
+      {
+        id: tournament.id,
+        name: tournament.name,
+        subtitle: tournament.subtitle,
+        classification: tournament.classification,
+        gender: tournament.gender,
+        year: tournament.year,
+        dates: tournament.dates,
+        location: tournament.location,
+        mainVenue: tournament.mainVenue,
+        venues: tournament.venues,
+        logoUrl: rawTournament.logoUrl || tournament.logoUrl,
+        theme: tournament.theme,
+        dayLabels: tournament.dayLabels,
+        tiebreakConfig: tournament.tiebreakConfig,
+        rulesContent: tournament.rulesContent,
+        ownerUid: tournament.ownerUid,
+        ownerEmail: tournament.ownerEmail,
+        collaboratorEmails: tournament.collaboratorEmails,
+        createdAt: tournament.createdAt,
+        isSkeletonMode: preserveTeams ? tournament.isSkeletonMode : true,
+      },
+      tournament.teams,
+      preserveTeams
+    );
+    await saveTournament(nextTournament);
+  };
+
   const setTournamentFormat = async (format: TournamentFormat) => {
-    const newTournament = createSkeletonTournament(format);
-    await saveTournament(newTournament);
+    const config = getStructureForFormat(format);
+    await applyTournamentFormatConfig(config, true);
   };
 
   const resetToSkeleton = async () => {
+    lastAutoAdvanceSigRef.current = '';
     const skeleton = createSkeletonTournament(tournament.format);
-    await saveTournament(skeleton);
+    await saveTournament({
+      ...skeleton,
+      id: tournament.id,
+      ownerUid: tournament.ownerUid,
+      ownerEmail: tournament.ownerEmail,
+      collaboratorEmails: tournament.collaboratorEmails,
+      createdAt: tournament.createdAt,
+    });
   };
 
   const loadDemoData = async () => {
-    const demo = createDemoTournament(tournament.format);
+    lastAutoAdvanceSigRef.current = '';
+    const demo = createDemoTournament(tournament.format, tournament.structureConfig, {
+      id: tournament.id,
+      name: tournament.name,
+      subtitle: tournament.subtitle,
+      classification: tournament.classification,
+      gender: tournament.gender,
+      year: tournament.year,
+      dates: tournament.dates,
+      location: tournament.location,
+      mainVenue: tournament.mainVenue,
+      venues: tournament.venues,
+      theme: tournament.theme,
+      dayLabels: tournament.dayLabels,
+      tiebreakConfig: tournament.tiebreakConfig,
+      rulesContent: tournament.rulesContent,
+      ownerUid: tournament.ownerUid,
+      ownerEmail: tournament.ownerEmail,
+      collaboratorEmails: tournament.collaboratorEmails,
+      createdAt: tournament.createdAt,
+      logoUrl: rawTournament.logoUrl || tournament.logoUrl,
+    });
     await saveTournament(demo);
   };
 
@@ -1308,9 +2700,12 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (!parsed.teams || !parsed.matches) {
         throw new Error('Invalid format');
       }
-      const clean = sanitizeTournamentData(parsed, tournament.id || 'ofsaa-2026');
-      // Keep immutable document id consistent with existing tournament
-      clean.id = tournament.id || clean.id;
+      const clean = sanitizeTournamentData(parsed, tournament.id || activeTournamentId || 'championship-2026');
+      clean.id = tournament.id;
+      clean.ownerUid = tournament.ownerUid;
+      clean.ownerEmail = tournament.ownerEmail;
+      clean.collaboratorEmails = tournament.collaboratorEmails;
+      clean.createdAt = tournament.createdAt;
       await saveTournament(clean);
       return true;
     } catch (e) {
@@ -1320,17 +2715,57 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const updateTournamentInfo = async (info: Partial<TournamentData>) => {
-    await saveTournament({ ...tournament, ...info });
+    await saveTournament(
+      { ...tournament, ...info },
+      { allowBrandLogoClear: info.logoUrl !== undefined && info.logoUrl === '' }
+    );
+  };
+
+  const updateTheme = async (theme: TournamentTheme) => {
+    await saveTournament({ ...tournament, theme: sanitizeTheme(theme) });
+  };
+
+  const updateTiebreakConfig = async (tiebreakConfig: TiebreakConfig) => {
+    await saveTournament({
+      ...tournament,
+      tiebreakConfig: sanitizeTiebreakConfig(tiebreakConfig),
+    });
+  };
+
+  const updateRulesContent = async (rulesContent: TournamentRulesConfig) => {
+    await saveTournament({
+      ...tournament,
+      rulesContent: sanitizeRulesContent(rulesContent),
+    });
   };
 
   return (
     <TournamentContext.Provider
       value={{
+        activeTournamentId,
+        openTournament,
+        goHome,
+        getShareableUrl,
+        tournamentNotFound,
         tournament,
+        myTournaments,
+        myTournamentsLoading,
+        myTournamentsError,
+        createTournament,
+        deleteTournament,
+        isAuthenticated,
         isAdmin,
         isPrimaryAdmin,
+        isSuperAdmin,
+        canCreateTournament,
+        creatorAccessMode,
+        approvedCreators,
+        creatorControlError,
         authReady,
-        convenorEmail,
+        userEmail,
+        userDisplayName,
+        userPhotoUrl,
+        convenorEmail: userEmail,
         convenorUid,
         coConvenors,
         loginError,
@@ -1340,25 +2775,38 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         cloudError,
         loginWithGoogle,
         logout,
+        setCreatorAccessMode,
+        addApprovedCreator,
+        removeApprovedCreator,
         addCoConvenor,
         removeCoConvenor,
         updateTeam,
         updateTeamSeed,
         saveTeamWithSeed,
         addTeam,
+        addCustomTeam,
         removeTeam,
+        deleteTeamById,
         updateMatchScore,
         updateMatch,
+        addCustomMatch,
+        deleteMatch,
         updateMatchCourt,
         updateVenues,
         applyVenuesToSchedule,
+        updateDayLabels,
         resetMatchScore,
         setTournamentFormat,
+        applyTournamentFormatConfig,
         resetToSkeleton,
         loadDemoData,
         importTournamentJson,
         updateTournamentInfo,
+        updateTheme,
+        updateTiebreakConfig,
+        updateRulesContent,
         standingsByPool,
+        repoolStandingsByPool,
         teamsMap,
         matchesMap,
       }}

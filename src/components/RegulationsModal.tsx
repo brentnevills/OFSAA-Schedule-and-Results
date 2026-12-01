@@ -1,6 +1,12 @@
 import React from 'react';
-import { X, FileText, Download, ExternalLink } from 'lucide-react';
-import { RegulationsDocViewer } from './RegulationsDocViewer';
+import { X, BookOpen, ExternalLink, ListOrdered, ShieldAlert } from 'lucide-react';
+import { useTournament } from '../context/TournamentContext';
+import { DEFAULT_RULES_CONTENT } from '../data/defaultData';
+import {
+  DEFAULT_TIEBREAK_CONFIG,
+  POINTS_SYSTEM_META,
+  TIEBREAK_CRITERION_META,
+} from '../utils/tiebreakerEngine';
 
 interface RegulationsModalProps {
   isOpen: boolean;
@@ -8,77 +14,119 @@ interface RegulationsModalProps {
   initialPage?: number;
 }
 
-export const RegulationsModal: React.FC<RegulationsModalProps> = ({ isOpen, onClose, initialPage = 1 }) => {
+export const RegulationsModal: React.FC<RegulationsModalProps> = ({ isOpen, onClose }) => {
+  const { tournament } = useTournament();
   if (!isOpen) return null;
 
-  const pdfUrl = `${import.meta.env.BASE_URL}ofsaa-volleyball-2026-regulations.pdf`;
+  const rules = tournament.rulesContent || DEFAULT_RULES_CONTENT;
+  const tbConfig = tournament.tiebreakConfig || DEFAULT_TIEBREAK_CONFIG;
+  const ptsMeta = POINTS_SYSTEM_META[tbConfig.pointsSystem] || POINTS_SYSTEM_META.match_wins;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white border border-slate-200 rounded-2xl max-w-5xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[92vh] text-slate-800">
+      <div className="bg-white border border-slate-200 rounded-2xl max-w-4xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[92vh] text-slate-800">
         {/* Header */}
-        <div className="bg-[#0b2341] text-white px-4 sm:px-6 py-3.5 flex items-center justify-between border-b-2 border-sky-400 shrink-0">
+        <div className="bg-t-primary text-t-primary-fg px-4 sm:px-6 py-3.5 flex items-center justify-between border-b-2 border-t-accent shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-300 flex items-center justify-center shrink-0">
-              <FileText className="w-5 h-5 text-sky-300" />
+            <div className="w-9 h-9 rounded-xl bg-white/10 border border-t-accent/40 text-t-accent flex items-center justify-center shrink-0">
+              <BookOpen className="w-5 h-5" />
             </div>
             <div className="truncate">
-              <h3 className="text-sm sm:text-base font-extrabold text-white truncate">
-                OFSAA Volleyball Playing Regulations
-              </h3>
-              <p className="text-[11px] text-sky-200">
-                Official Championship Document • September 2026
+              <h3 className="text-sm sm:text-base font-extrabold truncate">{rules.title}</h3>
+              <p className="text-[11px] opacity-85 truncate">
+                {tournament.name} • {tournament.dates}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <a
-              href={pdfUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-xs font-bold text-sky-100 hover:text-white bg-white/10 hover:bg-white/20 border border-white/20 px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors"
-              title="Open raw PDF document in new window"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Open New Tab</span>
-            </a>
-
-            <a
-              href={pdfUrl}
-              download="OFSAA-Volleyball-2026-Playing-Regulations.pdf"
-              className="text-xs font-bold text-sky-950 bg-sky-400 hover:bg-sky-300 px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors shadow-2xs"
-              title="Download official PDF document"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Download</span>
-            </a>
+            {rules.externalDocUrl && (
+              <a
+                href={rules.externalDocUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs font-bold bg-white/10 hover:bg-white/20 border border-white/20 px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5 text-t-accent" />
+                <span className="hidden sm:inline">
+                  {rules.externalDocLabel || 'Open External Doc'}
+                </span>
+              </a>
+            )}
 
             <button
               onClick={onClose}
-              className="text-slate-300 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors ml-1"
-              title="Close viewer"
+              className="opacity-80 hover:opacity-100 p-1.5 rounded-lg hover:bg-white/10 transition-colors ml-1"
+              title="Close rules viewer"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        {/* 100% Reliable Document Viewer Body */}
-        <div className="flex-1 overflow-hidden flex flex-col p-2 sm:p-4 bg-slate-100">
-          <RegulationsDocViewer initialPage={initialPage} heightClass="h-[62vh] min-h-[480px]" onClose={onClose} />
+        {/* Scrollable Rules & Protocol Body */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50 space-y-5">
+          {rules.noticeBanner && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-amber-950">
+              <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <p className="leading-relaxed">{rules.noticeBanner}</p>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-3">
+              {rules.sections.map((sec) => (
+                <div
+                  key={sec.id}
+                  className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-1.5"
+                >
+                  <h4 className="text-xs font-black text-t-primary uppercase tracking-wide">
+                    {sec.heading}
+                  </h4>
+                  <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line">
+                    {sec.body}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-3 h-fit">
+              <div className="flex items-center gap-2 text-xs font-black text-t-primary uppercase tracking-wider border-b border-slate-100 pb-2">
+                <ListOrdered className="w-4 h-4 text-sky-600" />
+                <span>Tiebreaker Sequence ({ptsMeta.colLabel})</span>
+              </div>
+              <p className="text-xs text-slate-600">{ptsMeta.description}</p>
+              <ol className="space-y-1.5 text-xs">
+                {tbConfig.criteriaOrder.map((key, idx) => {
+                  const meta = TIEBREAK_CRITERION_META[key];
+                  if (!meta) return null;
+                  return (
+                    <li
+                      key={`${key}-${idx}`}
+                      className="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200/80"
+                    >
+                      <span className="w-5 h-5 rounded-full bg-t-primary text-t-accent text-[10px] font-black flex items-center justify-center shrink-0">
+                        {idx + 1}
+                      </span>
+                      <span className="font-semibold text-slate-800">{meta.label}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          </div>
         </div>
 
-        {/* Modal Footer */}
-        <div className="bg-slate-50 px-4 sm:px-6 py-2.5 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500 shrink-0">
+        {/* Footer */}
+        <div className="bg-white px-4 sm:px-6 py-2.5 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500 shrink-0">
           <span className="truncate">
-            Official Source: OFSAA Volleyball Playing Regulations (September 2026)
+            Host: {tournament.mainVenue} · {tournament.location}
           </span>
           <button
             onClick={onClose}
-            className="font-bold text-white px-4 py-1.5 rounded-lg bg-[#0b2341] hover:bg-[#163a66] transition-colors shrink-0 ml-2"
+            className="font-bold text-t-primary-fg px-4 py-1.5 rounded-lg bg-t-primary hover-bg-t-primary-dark transition-colors shrink-0 ml-2"
           >
-            Close Document
+            Close
           </button>
         </div>
       </div>

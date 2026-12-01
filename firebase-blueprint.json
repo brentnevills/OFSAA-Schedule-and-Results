@@ -2,46 +2,83 @@
   "entities": {
     "Tournament": {
       "title": "Tournament",
-      "description": "OFSAA Championship tournament state containing schedule, teams, venues, and real-time match results",
+      "description": "Multi-tenant customizable championship tournament state owned by a Firebase user, editable by owner or invited collaborators, and publicly readable via shareable link",
       "type": "object",
       "properties": {
         "id": {
           "type": "string",
-          "description": "Championship tournament identifier",
+          "description": "Unique URL-safe tournament identifier used in shareable spectator links",
           "maxLength": 100
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the tournament creator",
+          "maxLength": 128
+        },
+        "ownerEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Lowercase verified Google account email of the tournament creator",
+          "maxLength": 128
+        },
+        "collaboratorEmails": {
+          "type": "array",
+          "description": "Bounded list of co-convenor Google email addresses invited by the owner to edit this tournament"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO timestamp when tournament was created",
+          "maxLength": 64
         },
         "name": {
           "type": "string",
-          "description": "Official championship name",
+          "description": "Official tournament title",
+          "maxLength": 200
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Optional header subtitle or division tagline",
           "maxLength": 200
         },
         "classification": {
           "type": "string",
-          "description": "School division classification",
-          "maxLength": 20
+          "description": "Division or age classification",
+          "maxLength": 30
         },
         "gender": {
           "type": "string",
-          "description": "Gender classification",
+          "description": "Gender or category classification",
           "maxLength": 30
         },
         "year": {
           "type": "number",
-          "description": "Championship year"
+          "description": "Tournament year"
         },
         "format": {
           "type": "string",
-          "enum": ["20-team", "16-team"],
-          "description": "Tournament format"
+          "enum": [
+            "pool_then_bracket",
+            "pool_repool_bracket",
+            "power_pools_bracket",
+            "pool_placement",
+            "bracket_only",
+            "double_elimination",
+            "pool_only",
+            "round_robin_double",
+            "custom",
+            "20-team",
+            "16-team"
+          ],
+          "description": "Tournament structure format mode"
         },
         "dates": {
           "type": "string",
-          "description": "Championship event dates",
+          "description": "Tournament event dates",
           "maxLength": 120
         },
         "location": {
           "type": "string",
-          "description": "Tournament host city",
+          "description": "Tournament host city or region",
           "maxLength": 120
         },
         "venues": {
@@ -50,8 +87,33 @@
         },
         "mainVenue": {
           "type": "string",
-          "description": "Primary host venue school",
+          "description": "Primary host school or facility",
           "maxLength": 120
+        },
+        "logoUrl": {
+          "type": "string",
+          "description": "Optional tournament logo URL or cloud-logo pointer",
+          "maxLength": 1000
+        },
+        "theme": {
+          "type": "object",
+          "description": "Custom color palette settings (primary, primaryDark, accent, accentSoft)"
+        },
+        "dayLabels": {
+          "type": "array",
+          "description": "Custom multi-day schedule labels"
+        },
+        "structureConfig": {
+          "type": "object",
+          "description": "Configurable pools, team count, repool definitions, and bracket structure"
+        },
+        "tiebreakConfig": {
+          "type": "object",
+          "description": "Selectable points system and ordered tiebreaker criteria"
+        },
+        "rulesContent": {
+          "type": "object",
+          "description": "Editable tournament rules and information sections"
         },
         "teams": {
           "type": "array",
@@ -59,7 +121,7 @@
         },
         "matches": {
           "type": "array",
-          "description": "List of pool play and playoff matches"
+          "description": "List of pool play, repool, and playoff matches"
         },
         "lastUpdated": {
           "type": "string",
@@ -71,11 +133,11 @@
           "description": "Whether initialized in skeleton state"
         }
       },
-      "required": ["id", "name", "year", "teams", "matches"]
+      "required": ["id", "name", "year", "teams", "matches", "ownerUid"]
     },
     "Convenor": {
       "title": "Convenor",
-      "description": "Authorized co-convenor or scorekeeper Google account granted tournament edit access",
+      "description": "Legacy global co-convenor allowlist maintained for backwards compatibility",
       "type": "object",
       "properties": {
         "email": {
@@ -105,12 +167,17 @@
     },
     "TeamLogo": {
       "title": "TeamLogo",
-      "description": "Dedicated per-team logo document storing compressed image data separately from the main tournament document",
+      "description": "Dedicated per-team or tournament logo document scoped by tournamentId",
       "type": "object",
       "properties": {
         "teamId": {
           "type": "string",
-          "description": "Team slot identifier (e.g. A1, B2)",
+          "description": "Team slot identifier or brand key",
+          "maxLength": 100
+        },
+        "tournamentId": {
+          "type": "string",
+          "description": "Parent tournament ID this logo belongs to",
           "maxLength": 100
         },
         "logoUrl": {
@@ -125,20 +192,76 @@
         }
       },
       "required": ["teamId", "logoUrl", "updatedAt"]
+    },
+    "TournamentCreator": {
+      "title": "TournamentCreator",
+      "description": "Approved Google account email allowed by the Super Admin to create new tournaments",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Lowercase verified Google account email address",
+          "maxLength": 128
+        },
+        "label": {
+          "type": "string",
+          "description": "Optional organization or role label",
+          "maxLength": 80
+        },
+        "addedBy": {
+          "type": "string",
+          "format": "email",
+          "description": "Super Admin email who granted creator access",
+          "maxLength": 128
+        },
+        "addedAt": {
+          "type": "string",
+          "description": "ISO timestamp when creator access was granted",
+          "maxLength": 64
+        }
+      },
+      "required": ["email", "addedBy", "addedAt"]
+    },
+    "CreatorAccessSettings": {
+      "title": "CreatorAccessSettings",
+      "description": "Global setting controlling whether tournament creation is restricted to Super Admin allowlist or open to all signed-in accounts",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["allowlist", "open"],
+          "description": "allowlist = only Super Admins & approved creators; open = anyone signed in"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last mode update",
+          "maxLength": 64
+        }
+      },
+      "required": ["mode", "updatedAt"]
     }
   },
   "firestore": {
     "/tournaments/{tournamentId}": {
       "schema": "Tournament",
-      "description": "Real-time championship tournament document read publicly by spectators and written exclusively by authorized convenors"
+      "description": "Multi-tenant tournaments: public get by shareable ID, scoped list for owner/collaborators, creator-gated create, owner/collaborator writes"
+    },
+    "/tournament_creators/{creatorEmail}": {
+      "schema": "TournamentCreator",
+      "description": "Approved tournament creators managed exclusively by the Super Admin"
+    },
+    "/app_settings/{settingId}": {
+      "schema": "CreatorAccessSettings",
+      "description": "Global tournament creation access mode managed by the Super Admin"
     },
     "/convenors/{convenorEmail}": {
       "schema": "Convenor",
-      "description": "Private allowlist of authorized co-convenor Google accounts managed exclusively by the primary convenor"
+      "description": "Legacy co-convenor allowlist for legacy flagship tournament"
     },
     "/team_logos/{logoId}": {
       "schema": "TeamLogo",
-      "description": "Publicly readable per-team logo images managed exclusively by authorized convenors"
+      "description": "Publicly readable per-team and tournament brand logo images managed exclusively by parent tournament owner or collaborators"
     }
   }
 }

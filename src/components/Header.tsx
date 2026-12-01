@@ -1,87 +1,132 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useTournament } from '../context/TournamentContext';
-import { 
-  ShieldCheck, 
-  Calendar, 
-  FileText, 
-  Award,
-  LogOut
+import { TournamentLogo } from './TournamentLogo';
+import {
+  ShieldCheck,
+  Calendar,
+  FileText,
+  LogOut,
+  Download,
+  MapPin,
+  Share2,
+  Home,
+  Check,
+  Radio,
 } from 'lucide-react';
-import ofsaaLogo from '../assets/ofsaa-logo.png';
 
 interface HeaderProps {
   onOpenLogin: () => void;
   onOpenRegulations: () => void;
+  onOpenExport: () => void;
+  onOpenShare: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   onOpenRegulations,
+  onOpenExport,
+  onOpenShare,
 }) => {
-  const { tournament, isAdmin, logout, isCloudConnected, cloudStatus, cloudError } = useTournament();
+  const {
+    tournament,
+    isAdmin,
+    isAuthenticated,
+    goHome,
+    logout,
+    isCloudConnected,
+    cloudStatus,
+    cloudError,
+  } = useTournament();
+
+  const [quickCopied, setQuickCopied] = useState(false);
+
+  const handleShareClick = () => {
+    onOpenShare();
+    setQuickCopied(true);
+    window.setTimeout(() => setQuickCopied(false), 1800);
+  };
 
   return (
-    <header className="bg-[#0b2341] text-white shadow-md border-b-2 border-sky-400 sticky top-0 z-30">
-      {/* Sleek Top Accent Strip */}
-      <div className="bg-sky-500 text-[#0b2341] font-bold text-[10px] tracking-wider uppercase py-0.5 px-4 text-center flex items-center justify-center gap-2">
-        <span>OFSAA Boys AAA Volleyball 2026</span>
-        <span className="hidden sm:inline-block text-[#0b2341]/40">•</span>
-        <span className="hidden sm:inline-block font-semibold">
-          Host: Ursuline College Chatham (UCC)
-        </span>
+    <header className="bg-t-primary text-t-primary-fg shadow-md border-b-2 border-t-accent sticky top-0 z-30">
+      {/* Top Accent Strip */}
+      <div className="bg-t-accent text-t-accent-fg font-bold text-[10px] tracking-wider uppercase py-0.5 px-4 text-center flex items-center justify-center gap-2">
+        <span className="truncate max-w-[60vw]">{tournament.subtitle || tournament.name}</span>
+        {tournament.mainVenue && (
+          <>
+            <span className="hidden sm:inline-block opacity-40">·</span>
+            <span className="hidden sm:inline-block font-semibold truncate max-w-[35vw]">
+              Host: {tournament.mainVenue}
+            </span>
+          </>
+        )}
       </div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 sm:py-2.5">
         <div className="flex items-center justify-between gap-3">
-          {/* Title and Branding */}
+          {/* Home link + Title & Custom Logo */}
           <div className="flex items-center gap-2.5 min-w-0">
-            {/* Athletic Insignia Shield */}
-            <img
-              src={ofsaaLogo}
-              alt="OFSAA Boys AAA Volleyball 2026 Championship Chatham"
-              className="w-10 h-10 sm:w-12 sm:h-12 object-contain shrink-0 drop-shadow-md"
-            />
+            <button
+              type="button"
+              onClick={goHome}
+              className="p-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-t-primary-fg transition-colors shrink-0"
+              title={isAuthenticated ? 'Back to My Tournaments' : 'Back to Tournament Hub Home'}
+              aria-label="Back to Home"
+            >
+              <Home className="w-4 h-4 text-t-accent" />
+            </button>
+
+            <TournamentLogo size="md" />
 
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="text-sm sm:text-base font-black tracking-tight text-white truncate leading-tight">
-                  OFSAA Boys AAA Volleyball 2026 Championship
+                <h1 className="text-sm sm:text-base font-black tracking-tight text-t-primary-fg truncate leading-tight">
+                  {tournament.name}
                 </h1>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-sky-200/90 leading-tight mt-0.5">
-                <span className="flex items-center gap-1">
-                  <Calendar className="w-3 h-3 text-sky-400" />
-                  {tournament.dates}
-                </span>
-                <span className="text-sky-300/40">•</span>
-                <span>Chatham-Kent, ON</span>
+              <div className="flex flex-wrap items-center gap-x-2 text-[11px] opacity-90 leading-tight mt-0.5">
+                {tournament.dates && (
+                  <span className="flex items-center gap-1">
+                    <Calendar className="w-3 h-3 text-t-accent shrink-0" />
+                    <span>{tournament.dates}</span>
+                  </span>
+                )}
+                {tournament.location && (
+                  <>
+                    <span className="opacity-40">·</span>
+                    <span className="flex items-center gap-1">
+                      <MapPin className="w-3 h-3 text-t-accent shrink-0 hidden sm:inline" />
+                      <span>{tournament.location}</span>
+                    </span>
+                  </>
+                )}
                 {isCloudConnected ? (
                   <>
-                    <span className="text-sky-300/40">•</span>
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-300 bg-emerald-950/40 border border-emerald-500/40 px-1.5 py-0.5 rounded shadow-xs" title="Connected to live Firestore cloud database across all devices">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    <span className="opacity-40">·</span>
+                    <span
+                      className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-300"
+                      title="Connected to live Firestore cloud database across all devices"
+                    >
+                      <Radio className="w-3 h-3 text-emerald-400" />
                       <span>Live Sync</span>
                     </span>
                   </>
                 ) : cloudStatus === 'quota_exceeded' ? (
                   <>
-                    <span className="text-sky-300/40">•</span>
+                    <span className="opacity-40">·</span>
                     <span
-                      className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300 bg-amber-950/60 border border-amber-500/40 px-1.5 py-0.5 rounded shadow-xs"
+                      className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300"
                       title={cloudError || 'Cloud database daily read quota reached (resets tomorrow)'}
                     >
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
                       <span>Cloud Quota Reached</span>
                     </span>
                   </>
                 ) : cloudStatus === 'error' ? (
                   <>
-                    <span className="text-sky-300/40">•</span>
+                    <span className="opacity-40">·</span>
                     <span
-                      className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-300 bg-rose-950/60 border border-rose-500/40 px-1.5 py-0.5 rounded shadow-xs"
+                      className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-300"
                       title={cloudError || 'Cloud connection error'}
                     >
-                      <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
                       <span>Cloud Offline</span>
                     </span>
                   </>
@@ -90,33 +135,58 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </div>
 
-          {/* Quick Actions & Discreet Admin Status */}
+          {/* Quick Actions & Convenor Status */}
           <div className="flex items-center gap-2 shrink-0">
-            {/* Official Regulations Button */}
             <button
-              onClick={onOpenRegulations}
-              className="px-2.5 py-1 text-xs font-semibold text-sky-100 bg-white/10 hover:bg-white/20 border border-white/20 rounded-md flex items-center gap-1.5 transition-colors"
-              title="View OFSAA regulations and Section 6 tiebreaker protocol"
+              type="button"
+              onClick={handleShareClick}
+              className="px-2.5 py-1.5 text-xs font-bold text-t-primary-fg bg-white/10 hover:bg-white/20 border border-white/20 rounded-md flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              title="Get shareable spectator link for live scores"
             >
-              <FileText className="w-3.5 h-3.5 text-sky-300" />
-              <span className="hidden sm:inline">OFSAA</span>
-              <span>Rules</span>
+              {quickCopied ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Share2 className="w-3.5 h-3.5 text-t-accent" />
+              )}
+              <span className="hidden sm:inline">Share</span>
+              <span>Link</span>
             </button>
 
-            {/* Only shown when logged in: Convenor badge & logout */}
+            <button
+              type="button"
+              onClick={onOpenExport}
+              className="px-2.5 py-1.5 text-xs font-bold bg-t-accent text-t-accent-fg hover:opacity-90 rounded-md flex items-center gap-1.5 transition-opacity whitespace-nowrap shrink-0 shadow-xs"
+              title="Export tournament results, pool matrices, brackets, and set scores as PDF"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Export</span>
+              <span>PDF</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenRegulations}
+              className="px-2.5 py-1.5 text-xs font-semibold text-t-primary-fg bg-white/10 hover:bg-white/20 border border-white/20 rounded-md flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              title="View tournament rules and tiebreaker protocol"
+            >
+              <FileText className="w-3.5 h-3.5 text-t-accent" />
+              <span className="hidden md:inline">Rules</span>
+            </button>
+
             {isAdmin && (
-              <div className="flex items-center gap-1.5 bg-sky-500/20 border border-sky-400/40 px-2 py-0.5 rounded-md">
-                <span className="flex items-center gap-1 text-[11px] font-bold text-sky-300">
-                  <ShieldCheck className="w-3.5 h-3.5 text-sky-400" />
-                  <span className="hidden sm:inline">Convenor</span> Mode
+              <div className="flex items-center gap-1.5 bg-white/10 border border-t-accent/40 px-2 py-1 rounded-md">
+                <span className="flex items-center gap-1 text-[11px] font-bold text-t-accent">
+                  <ShieldCheck className="w-3.5 h-3.5 text-t-accent" />
+                  <span className="hidden lg:inline">Editor</span>
                 </span>
                 <button
+                  type="button"
                   onClick={logout}
-                  className="text-[11px] bg-[#07172b] hover:bg-rose-900/60 text-slate-200 hover:text-white px-1.5 py-0.5 rounded border border-white/10 flex items-center gap-0.5 transition-colors"
-                  title="Sign out of convenor mode"
+                  className="text-[11px] bg-t-primary-dark hover:bg-rose-900/80 text-t-primary-fg px-1.5 py-0.5 rounded border border-white/15 flex items-center gap-0.5 transition-colors"
+                  title="Sign out"
                 >
                   <LogOut className="w-2.5 h-2.5" />
-                  <span>Exit</span>
+                  <span className="hidden sm:inline">Sign Out</span>
                 </button>
               </div>
             )}
