@@ -12,6 +12,7 @@ import {
   Home,
   Check,
   Radio,
+  Settings,
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -29,8 +30,10 @@ export const Header: React.FC<HeaderProps> = ({
   const {
     tournament,
     isAdmin,
+    isSuperAdmin,
     isAuthenticated,
     goHome,
+    openSiteAdminSettings,
     logout,
     isCloudConnected,
     cloudStatus,
@@ -172,6 +175,18 @@ export const Header: React.FC<HeaderProps> = ({
               <FileText className="w-3.5 h-3.5 text-t-accent" />
               <span className="hidden md:inline">Rules</span>
             </button>
+
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={openSiteAdminSettings}
+                className="px-2.5 py-1.5 text-xs font-bold text-t-primary-fg bg-white/10 hover:bg-white/20 border border-t-accent/50 rounded-md flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                title="Open Main Site Administrator Settings"
+              >
+                <Settings className="w-3.5 h-3.5 text-t-accent" />
+                <span className="hidden md:inline">Site Admin</span>
+              </button>
+            )}
 
             {isAdmin && (
               <div className="flex items-center gap-1.5 bg-white/10 border border-t-accent/40 px-2 py-1 rounded-md">

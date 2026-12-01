@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTournament, extractSaveErrorMessage } from '../context/TournamentContext';
 import {
   TiebreakConfig,
@@ -35,13 +35,13 @@ import {
   Palette,
   Plus,
   Search,
+  Settings,
   Share2,
   ShieldCheck,
   Sliders,
   Trash2,
   Trophy,
   Upload,
-  UserPlus,
   Users,
 } from 'lucide-react';
 
@@ -142,12 +142,8 @@ export const HomePage: React.FC = () => {
     isAuthenticated,
     isSuperAdmin,
     canCreateTournament,
-    creatorAccessMode,
-    approvedCreators,
-    creatorControlError,
-    setCreatorAccessMode,
-    addApprovedCreator,
-    removeApprovedCreator,
+    siteDefaults,
+    openSiteAdminSettings,
     authReady,
     userEmail,
     userDisplayName,
@@ -167,16 +163,7 @@ export const HomePage: React.FC = () => {
   const createSectionRef = useRef<HTMLElement | null>(null);
   const mySectionRef = useRef<HTMLElement | null>(null);
   const formatsSectionRef = useRef<HTMLElement | null>(null);
-
-  // Super Admin Creator Control State
-  const [newCreatorEmail, setNewCreatorEmail] = useState('');
-  const [newCreatorLabel, setNewCreatorLabel] = useState('');
-  const [creatorActionMsg, setCreatorActionMsg] = useState<{ text: string; error?: boolean } | null>(
-    null
-  );
-  const [isUpdatingCreatorPolicy, setIsUpdatingCreatorPolicy] = useState(false);
-  const [isAddingCreator, setIsAddingCreator] = useState(false);
-  const [confirmRevokeCreator, setConfirmRevokeCreator] = useState<string | null>(null);
+  const hasEditedDefaultsRef = useRef<boolean>(false);
 
   // My Tournaments filter & search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -191,32 +178,63 @@ export const HomePage: React.FC = () => {
 
   // Create Tournament Studio state
   const [name, setName] = useState('Autumn Classic Invitational');
-  const [subtitle, setSubtitle] = useState('Varsity Division · Live Schedule & Results');
+  const [subtitle, setSubtitle] = useState(siteDefaults.defaultSubtitle);
   const [mainVenue, setMainVenue] = useState('Central Athletics Complex');
   const [location, setLocation] = useState('Metro City');
   const [dates, setDates] = useState('November 14 – 15, 2026');
   const [courtsText, setCourtsText] = useState('Court 1, Court 2, Court 3, Court 4');
 
-  const [formatMode, setFormatMode] = useState<TournamentFormatMode>('pool_then_bracket');
-  const [teamCount, setTeamCount] = useState<number>(16);
-  const [poolCount, setPoolCount] = useState<number>(4);
-  const [poolBestOf, setPoolBestOf] = useState<3 | 5>(3);
-  const [playoffBestOf, setPlayoffBestOf] = useState<3 | 5>(5);
-  const [includeConsolationBracket, setIncludeConsolationBracket] = useState<boolean>(true);
-  const [includeBronzeMatch, setIncludeBronzeMatch] = useState<boolean>(true);
+  const [formatMode, setFormatMode] = useState<TournamentFormatMode>(siteDefaults.defaultFormat);
+  const [teamCount, setTeamCount] = useState<number>(
+    getStructureForFormat(siteDefaults.defaultFormat).teamCount
+  );
+  const [poolCount, setPoolCount] = useState<number>(
+    getStructureForFormat(siteDefaults.defaultFormat).poolCount
+  );
+  const [poolBestOf, setPoolBestOf] = useState<3 | 5>(siteDefaults.defaultPoolBestOf);
+  const [playoffBestOf, setPlayoffBestOf] = useState<3 | 5>(siteDefaults.defaultPlayoffBestOf);
+  const [includeConsolationBracket, setIncludeConsolationBracket] = useState<boolean>(
+    getStructureForFormat(siteDefaults.defaultFormat).includeConsolationBracket
+  );
+  const [includeBronzeMatch, setIncludeBronzeMatch] = useState<boolean>(
+    getStructureForFormat(siteDefaults.defaultFormat).includeBronzeMatch
+  );
   const [tiebreakPresetId, setTiebreakPresetId] = useState<string>(TIEBREAK_PRESETS[0].id);
   const [populateSampleTeams, setPopulateSampleTeams] = useState<boolean>(false);
 
-  const [theme, setTheme] = useState<TournamentTheme>({ ...DEFAULT_TOURNAMENT_THEME });
+  const [theme, setTheme] = useState<TournamentTheme>(
+    () =>
+      TOURNAMENT_THEME_PRESETS.find((p) => p.presetId === siteDefaults.defaultThemePresetId) || {
+        ...DEFAULT_TOURNAMENT_THEME,
+      }
+  );
   const [logoUrl, setLogoUrl] = useState<string>('');
   const [isCreating, setIsCreating] = useState<boolean>(false);
   const [createError, setCreateError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (hasEditedDefaultsRef.current) return;
+    const presetStruct = getStructureForFormat(siteDefaults.defaultFormat);
+    const presetTheme = TOURNAMENT_THEME_PRESETS.find(
+      (p) => p.presetId === siteDefaults.defaultThemePresetId
+    );
+    setSubtitle(siteDefaults.defaultSubtitle);
+    setFormatMode(siteDefaults.defaultFormat);
+    setTeamCount(presetStruct.teamCount);
+    setPoolCount(presetStruct.poolCount);
+    setIncludeConsolationBracket(presetStruct.includeConsolationBracket);
+    setIncludeBronzeMatch(presetStruct.includeBronzeMatch);
+    setPoolBestOf(siteDefaults.defaultPoolBestOf);
+    setPlayoffBestOf(siteDefaults.defaultPlayoffBestOf);
+    if (presetTheme) setTheme({ ...presetTheme });
+  }, [siteDefaults]);
 
   const scrollTo = (ref: React.RefObject<HTMLElement | null>) => {
     ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const handleFormatPresetSelect = (mode: TournamentFormatMode) => {
+    hasEditedDefaultsRef.current = true;
     setFormatMode(mode);
     const preset = getStructureForFormat(mode);
     setTeamCount(preset.teamCount);
@@ -235,51 +253,6 @@ export const HomePage: React.FC = () => {
       setCreateError('Unable to read the selected image file.');
     }
     e.target.value = '';
-  };
-
-  const handleCreatorPolicyChange = async (mode: 'allowlist' | 'open') => {
-    setIsUpdatingCreatorPolicy(true);
-    setCreatorActionMsg(null);
-    const res = await setCreatorAccessMode(mode);
-    setIsUpdatingCreatorPolicy(false);
-    if (res.ok) {
-      setCreatorActionMsg({
-        text:
-          mode === 'allowlist'
-            ? 'Creator access restricted to approved accounts only.'
-            : 'Creator access opened to any signed-in Google account.',
-      });
-    } else {
-      setCreatorActionMsg({ text: res.error || 'Could not update access policy.', error: true });
-    }
-  };
-
-  const handleAddCreatorSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setCreatorActionMsg(null);
-    setIsAddingCreator(true);
-    const res = await addApprovedCreator(newCreatorEmail, newCreatorLabel);
-    setIsAddingCreator(false);
-    if (res.ok) {
-      setCreatorActionMsg({
-        text: `Approved ${newCreatorEmail.trim().toLowerCase()} to create tournaments.`,
-      });
-      setNewCreatorEmail('');
-      setNewCreatorLabel('');
-    } else {
-      setCreatorActionMsg({ text: res.error || 'Could not approve email.', error: true });
-    }
-  };
-
-  const handleRevokeCreator = async (email: string) => {
-    setCreatorActionMsg(null);
-    const res = await removeApprovedCreator(email);
-    setConfirmRevokeCreator(null);
-    if (res.ok) {
-      setCreatorActionMsg({ text: `Revoked tournament creation permission for ${email}.` });
-    } else {
-      setCreatorActionMsg({ text: res.error || 'Could not revoke permission.', error: true });
-    }
   };
 
   const handleCopyShareLink = async (id: string) => {
@@ -456,7 +429,7 @@ export const HomePage: React.FC = () => {
               </svg>
             </span>
             <span className="font-display text-lg font-extrabold tracking-tight text-[#0b2341]">
-              Tournament Hub
+              {siteDefaults.hubTitle || 'Tournament Hub'}
             </span>
           </button>
 
@@ -483,19 +456,41 @@ export const HomePage: React.FC = () => {
             >
               Formats
             </button>
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={openSiteAdminSettings}
+                className="text-sky-700 hover:text-sky-900 font-semibold transition-colors whitespace-nowrap shrink-0 py-1 flex items-center gap-1.5 hover:underline underline-offset-4"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Site Admin Settings</span>
+              </button>
+            )}
           </nav>
 
           {/* Zone 3: Single Primary Account Action */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             {isAuthenticated ? (
-              <div className="flex items-center gap-3">
-                <span className="hidden sm:inline text-xs font-medium text-slate-600 max-w-[200px] truncate">
+              <div className="flex items-center gap-2.5">
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    onClick={openSiteAdminSettings}
+                    className="px-3 py-2 text-xs font-bold text-white bg-[#0b2341] hover:bg-[#07172b] rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    title="Open Main Site Administrator Settings Page"
+                  >
+                    <Settings className="w-3.5 h-3.5 text-sky-400" />
+                    <span className="hidden sm:inline">Site Admin Settings</span>
+                    <span className="sm:hidden">Admin</span>
+                  </button>
+                )}
+                <span className="hidden lg:inline text-xs font-medium text-slate-600 max-w-[200px] truncate">
                   {userEmail}
                 </span>
                 <button
                   type="button"
                   onClick={logout}
-                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>Sign Out</span>
@@ -974,168 +969,6 @@ export const HomePage: React.FC = () => {
                       </article>
                     );
                   })}
-                </div>
-              )}
-
-              {/* Super Admin Only: Creator Access Control Panel */}
-              {isSuperAdmin && (
-                <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5 mt-8">
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 pb-4">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-700">
-                        <ShieldCheck className="w-4 h-4" />
-                        <span>Site Administrator Controls</span>
-                      </div>
-                      <h3 className="font-display text-lg font-bold text-[#0b2341]">
-                        Tournament Creator Permissions
-                      </h3>
-                      <p className="text-xs text-slate-600 max-w-2xl">
-                        Control who is allowed to create new tournaments on this platform. As site administrator, you always retain creation access.
-                      </p>
-                    </div>
-
-                    <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200 shrink-0 self-start">
-                      <button
-                        type="button"
-                        disabled={isUpdatingCreatorPolicy}
-                        onClick={() => handleCreatorPolicyChange('allowlist')}
-                        className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
-                          creatorAccessMode === 'allowlist'
-                            ? 'bg-[#0b2341] text-white shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Approved Creators Only
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isUpdatingCreatorPolicy}
-                        onClick={() => handleCreatorPolicyChange('open')}
-                        className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
-                          creatorAccessMode === 'open'
-                            ? 'bg-[#0b2341] text-white shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Any Google Account
-                      </button>
-                    </div>
-                  </div>
-
-                  {(creatorControlError || creatorActionMsg) && (
-                    <div
-                      className={`p-3 rounded-xl text-xs font-medium border ${
-                        creatorControlError || creatorActionMsg?.error
-                          ? 'bg-rose-50 text-rose-800 border-rose-200'
-                          : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      }`}
-                    >
-                      {creatorControlError || creatorActionMsg?.text}
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                    <form
-                      onSubmit={handleAddCreatorSubmit}
-                      className="lg:col-span-5 space-y-3 bg-slate-50 border border-slate-200 rounded-xl p-4"
-                    >
-                      <div className="text-xs font-bold text-slate-900">
-                        Approve an Organizer Email
-                      </div>
-                      <div className="space-y-2.5 text-xs">
-                        <input
-                          type="email"
-                          required
-                          value={newCreatorEmail}
-                          onChange={(e) => setNewCreatorEmail(e.target.value)}
-                          placeholder="organizer@school.edu"
-                          className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
-                        />
-                        <input
-                          type="text"
-                          value={newCreatorLabel}
-                          onChange={(e) => setNewCreatorLabel(e.target.value)}
-                          placeholder="Optional note (e.g. Athletic Director)"
-                          maxLength={80}
-                          className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        disabled={isAddingCreator || !newCreatorEmail.trim()}
-                        className="w-full py-2 px-3.5 rounded-lg bg-[#0b2341] hover:bg-[#07172b] disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
-                      >
-                        <UserPlus className="w-3.5 h-3.5 text-sky-400" />
-                        <span>{isAddingCreator ? 'Approving...' : 'Approve Creator'}</span>
-                      </button>
-                    </form>
-
-                    <div className="lg:col-span-7 space-y-2.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-slate-800">
-                          Approved Creator Allowlist ({approvedCreators.length})
-                        </span>
-                        <span className="text-slate-500">
-                          {creatorAccessMode === 'allowlist'
-                            ? 'Enforced on tournament creation'
-                            : 'Allowlist standby (Open mode active)'}
-                        </span>
-                      </div>
-
-                      {approvedCreators.length === 0 ? (
-                        <div className="border border-dashed border-slate-200 rounded-xl p-6 text-center text-xs text-slate-500">
-                          No additional organizers added yet. Currently only Super Admin accounts can create new tournaments in allowlist mode.
-                        </div>
-                      ) : (
-                        <div className="border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden bg-white">
-                          {approvedCreators.map((c) => (
-                            <div
-                              key={c.email}
-                              className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <div className="font-semibold text-slate-900 truncate">
-                                  {c.email}
-                                </div>
-                                {c.label && (
-                                  <div className="text-[11px] text-slate-500 truncate">
-                                    {c.label}
-                                  </div>
-                                )}
-                              </div>
-
-                              {confirmRevokeCreator === c.email ? (
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRevokeCreator(c.email)}
-                                    className="px-2.5 py-1 text-[11px] font-bold bg-rose-600 text-white rounded-lg hover:bg-rose-700"
-                                  >
-                                    Confirm
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmRevokeCreator(null)}
-                                    className="px-2 py-1 text-[11px] font-medium text-slate-600 hover:text-slate-900"
-                                  >
-                                    Keep
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmRevokeCreator(c.email)}
-                                  className="px-2.5 py-1 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg shrink-0"
-                                >
-                                  Revoke
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
                 </div>
               )}
             </div>
@@ -1651,7 +1484,9 @@ export const HomePage: React.FC = () => {
                           <span>Creator Access Required</span>
                         </div>
                         <p className="text-[11px] leading-relaxed">
-                          Signed in as <strong>{userEmail}</strong>. Tournament creation is currently limited to approved organizers. Ask the site administrator to approve your Google email.
+                          Signed in as <strong>{userEmail}</strong>.{' '}
+                          {siteDefaults.accessContactNote ||
+                            'Tournament creation is currently limited to approved organizers.'}
                         </p>
                       </div>
                     )}
@@ -1742,7 +1577,9 @@ export const HomePage: React.FC = () => {
       {/* Quiet Footer */}
       <footer className="bg-white border-t border-slate-200 py-6 text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="font-display font-bold text-slate-800">Tournament Hub</div>
+          <div className="font-display font-bold text-slate-800">
+            {siteDefaults.hubTitle || 'Tournament Hub'}
+          </div>
           <div className="flex items-center gap-4">
             <button
               type="button"
@@ -1758,6 +1595,15 @@ export const HomePage: React.FC = () => {
             >
               My Tournaments
             </button>
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={openSiteAdminSettings}
+                className="text-sky-700 font-semibold hover:text-sky-900 transition-colors"
+              >
+                Site Admin Settings
+              </button>
+            )}
           </div>
         </div>
       </footer>

@@ -11,6 +11,7 @@ import {
   TiebreakConfig,
   TournamentData,
   TournamentFormat,
+  TournamentFormatMode,
   TournamentRulesConfig,
   TournamentStructureConfig,
   TournamentSummary,
@@ -76,6 +77,32 @@ export interface ApprovedCreator {
 }
 
 export type CreatorAccessMode = 'allowlist' | 'open';
+export type HomeViewMode = 'hub' | 'site-admin';
+
+export interface SiteDefaultsSettings {
+  hubTitle: string;
+  defaultSubtitle: string;
+  defaultFormat: TournamentFormatMode;
+  defaultPoolBestOf: 3 | 5;
+  defaultPlayoffBestOf: 3 | 5;
+  defaultThemePresetId: string;
+  accessContactNote: string;
+  updatedAt: string;
+}
+
+export const MAIN_SITE_ADMIN_EMAIL = 'brent.nevills@gmail.com';
+
+export const DEFAULT_SITE_DEFAULTS: SiteDefaultsSettings = {
+  hubTitle: 'Tournament Hub',
+  defaultSubtitle: 'Varsity Division · Live Schedule & Results',
+  defaultFormat: 'pool_then_bracket',
+  defaultPoolBestOf: 3,
+  defaultPlayoffBestOf: 5,
+  defaultThemePresetId: DEFAULT_TOURNAMENT_THEME.presetId || 'navy-sky',
+  accessContactNote:
+    'Tournament creation is currently restricted to approved organizers. Contact brent.nevills@gmail.com to request creator access.',
+  updatedAt: '',
+};
 
 export interface CreateTournamentInput {
   name: string;
@@ -98,7 +125,9 @@ export interface CreateTournamentInput {
 
 interface TournamentContextType {
   activeTournamentId: string | null;
+  homeView: HomeViewMode;
   openTournament: (tournamentId: string) => void;
+  openSiteAdminSettings: () => void;
   goHome: () => void;
   getShareableUrl: (tournamentId?: string) => string;
   tournamentNotFound: boolean;
@@ -106,6 +135,9 @@ interface TournamentContextType {
   myTournaments: TournamentSummary[];
   myTournamentsLoading: boolean;
   myTournamentsError: string | null;
+  allSiteTournaments: TournamentSummary[];
+  allSiteTournamentsLoading: boolean;
+  allSiteTournamentsError: string | null;
   createTournament: (input: CreateTournamentInput) => Promise<TournamentData>;
   deleteTournament: (tournamentId: string) => Promise<void>;
   isAuthenticated: boolean;
@@ -116,6 +148,7 @@ interface TournamentContextType {
   creatorAccessMode: CreatorAccessMode;
   approvedCreators: ApprovedCreator[];
   creatorControlError: string | null;
+  siteDefaults: SiteDefaultsSettings;
   authReady: boolean;
   userEmail: string | null;
   userDisplayName: string | null;
@@ -131,6 +164,9 @@ interface TournamentContextType {
   loginWithGoogle: () => Promise<boolean>;
   logout: () => Promise<void>;
   setCreatorAccessMode: (mode: CreatorAccessMode) => Promise<{ ok: boolean; error?: string }>;
+  saveSiteDefaults: (
+    next: Omit<SiteDefaultsSettings, 'updatedAt'>
+  ) => Promise<{ ok: boolean; error?: string }>;
   addApprovedCreator: (email: string, label?: string) => Promise<{ ok: boolean; error?: string }>;
   removeApprovedCreator: (email: string) => Promise<{ ok: boolean; error?: string }>;
   addCoConvenor: (email: string, label?: string) => Promise<{ ok: boolean; error?: string }>;
@@ -212,7 +248,7 @@ const LOCAL_MY_INDEX_PREFIX = 'tournament_hub_my_list_v1_';
 const LOGOS_CACHE_KEY = 'tournament_cloud_logos_v2';
 const LEGACY_LOGOS_CACHE_KEY = 'ofsaa_cloud_logos_v1';
 const LEGACY_TOURNAMENT_DOC_ID = 'ofsaa_boys_aaa_2026';
-const LEGACY_PRIMARY_EMAILS = ['brentnevills@gmail.com', 'brent.nevills@sccdsb.net'];
+const LEGACY_PRIMARY_EMAILS = [MAIN_SITE_ADMIN_EMAIL, 'brent.nevills@sccdsb.net'];
 const TOURNAMENT_BRAND_LOGO_ID = 'tournament_brand_logo';
 const EMAIL_REGEX = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
 const CLOUD_LOGO_PREFIX = 'cloud-logo://';
@@ -248,6 +284,17 @@ export function parseTournamentIdFromLocation(): string | null {
     }
   } catch {}
   return null;
+}
+
+export function parseHomeViewFromLocation(): HomeViewMode {
+  if (typeof window === 'undefined') return 'hub';
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('view') === 'site-admin') {
+      return 'site-admin';
+    }
+  } catch {}
+  return 'hub';
 }
 
 export function getShareableTournamentUrl(tournamentId: string): string {
@@ -644,14 +691,19 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [approvedCreators, setApprovedCreators] = useState<ApprovedCreator[]>([]);
   const [isSelfApprovedCreator, setIsSelfApprovedCreator] = useState<boolean>(false);
   const [creatorControlError, setCreatorControlError] = useState<string | null>(null);
+  const [siteDefaults, setSiteDefaults] = useState<SiteDefaultsSettings>(DEFAULT_SITE_DEFAULTS);
+  const [homeView, setHomeView] = useState<HomeViewMode>(() => parseHomeViewFromLocation());
   const [loginError, setLoginError] = useState<string | null>(null);
 
-  // My Tournaments Dashboard State
+  // My Tournaments Dashboard & Site Admin Oversight State
   const [ownedTournaments, setOwnedTournaments] = useState<TournamentSummary[]>([]);
   const [sharedTournaments, setSharedTournaments] = useState<TournamentSummary[]>([]);
   const [legacyTournaments, setLegacyTournaments] = useState<TournamentSummary[]>([]);
   const [myTournamentsLoading, setMyTournamentsLoading] = useState<boolean>(false);
   const [myTournamentsError, setMyTournamentsError] = useState<string | null>(null);
+  const [allSiteTournaments, setAllSiteTournaments] = useState<TournamentSummary[]>([]);
+  const [allSiteTournamentsLoading, setAllSiteTournamentsLoading] = useState<boolean>(false);
+  const [allSiteTournamentsError, setAllSiteTournamentsError] = useState<string | null>(null);
 
   const [isLoading, setIsLoading] = useState<boolean>(Boolean(activeTournamentId));
   const [isCloudConnected, setIsCloudConnected] = useState<boolean>(false);
@@ -676,6 +728,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const handlePopState = () => {
       const nextId = parseTournamentIdFromLocation();
       setActiveTournamentId(nextId);
+      setHomeView(nextId ? 'hub' : parseHomeViewFromLocation());
       setTournamentNotFound(false);
     };
     window.addEventListener('popstate', handlePopState);
@@ -686,6 +739,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const cleanId = tournamentId.trim();
     if (!TOURNAMENT_ID_REGEX.test(cleanId)) return;
     setTournamentNotFound(false);
+    setHomeView('hub');
     const cached = readCachedTournament(cleanId);
     if (cached) {
       setRawTournament(cached);
@@ -704,9 +758,23 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const goHome = useCallback(() => {
     setTournamentNotFound(false);
     setActiveTournamentId(null);
+    setHomeView('hub');
     if (typeof window !== 'undefined') {
       if (window.location.search || window.location.pathname !== '/') {
         window.history.pushState({}, '', '/');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  const openSiteAdminSettings = useCallback(() => {
+    setTournamentNotFound(false);
+    setActiveTournamentId(null);
+    setHomeView('site-admin');
+    if (typeof window !== 'undefined') {
+      const nextUrl = '/?view=site-admin';
+      if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+        window.history.pushState({ view: 'site-admin' }, '', nextUrl);
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -804,10 +872,21 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const isAdmin = isOwnerOfCurrent || isCollaboratorOfCurrent;
   const isPrimaryAdmin = isOwnerOfCurrent;
-  const isSuperAdmin = isAuthenticated && LEGACY_PRIMARY_EMAILS.includes(userEmailLower);
+  const isSuperAdmin = isAuthenticated && userEmailLower === MAIN_SITE_ADMIN_EMAIL;
   const canCreateTournament =
     isAuthenticated &&
     (isSuperAdmin || creatorAccessMode === 'open' || isSelfApprovedCreator);
+
+  // Guard dedicated site-admin view: only brent.nevills@gmail.com may remain on it
+  useEffect(() => {
+    if (!authReady) return;
+    if (homeView === 'site-admin' && !isSuperAdmin) {
+      setHomeView('hub');
+      if (typeof window !== 'undefined' && window.location.search.includes('view=site-admin')) {
+        window.history.replaceState({}, '', '/');
+      }
+    }
+  }, [authReady, homeView, isSuperAdmin]);
 
   const isAdminRef = useRef<boolean>(false);
   useEffect(() => {
@@ -854,7 +933,11 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (activeTournamentId !== LEGACY_TOURNAMENT_DOC_ID) return;
       const q = query(
         collection(db, 'convenors'),
-        where('addedBy', '==', 'brentnevills@gmail.com')
+        where('addedBy', 'in', [
+          MAIN_SITE_ADMIN_EMAIL,
+          'brent.nevills@sccdsb.net',
+          'brentnevills@gmail.com',
+        ])
       );
       const unsub = onSnapshot(
         q,
@@ -864,7 +947,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             return {
               email: data.email || d.id,
               label: data.label || '',
-              addedBy: data.addedBy || 'brentnevills@gmail.com',
+              addedBy: data.addedBy || MAIN_SITE_ADMIN_EMAIL,
               addedAt: data.addedAt || '',
             };
           });
@@ -887,7 +970,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, [authReady, isAuthenticated, userEmailLower, activeTournamentId]);
 
-  // Global creator access setting & Super Admin allowlist listeners
+  // Global creator access & platform site defaults listeners
   useEffect(() => {
     const accessRef = doc(db, 'app_settings', 'creator_access');
     const unsubAccess = onSnapshot(
@@ -908,7 +991,52 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     );
 
-    return () => unsubAccess();
+    const defaultsRef = doc(db, 'app_settings', 'site_defaults');
+    const unsubDefaults = onSnapshot(
+      defaultsRef,
+      (snap) => {
+        if (!isMountedRef.current) return;
+        if (snap.exists()) {
+          const d = snap.data() as Partial<SiteDefaultsSettings>;
+          const fmt = VALID_FORMATS.includes(d.defaultFormat as TournamentFormat) &&
+            d.defaultFormat !== ('20-team' as TournamentFormatMode) &&
+            d.defaultFormat !== ('16-team' as TournamentFormatMode)
+            ? (d.defaultFormat as TournamentFormatMode)
+            : DEFAULT_SITE_DEFAULTS.defaultFormat;
+          setSiteDefaults({
+            hubTitle: (d.hubTitle || DEFAULT_SITE_DEFAULTS.hubTitle).slice(0, 80),
+            defaultSubtitle:
+              typeof d.defaultSubtitle === 'string'
+                ? d.defaultSubtitle.slice(0, 160)
+                : DEFAULT_SITE_DEFAULTS.defaultSubtitle,
+            defaultFormat: fmt,
+            defaultPoolBestOf: d.defaultPoolBestOf === 5 ? 5 : 3,
+            defaultPlayoffBestOf: d.defaultPlayoffBestOf === 3 ? 3 : 5,
+            defaultThemePresetId:
+              typeof d.defaultThemePresetId === 'string' && d.defaultThemePresetId
+                ? d.defaultThemePresetId.slice(0, 60)
+                : DEFAULT_SITE_DEFAULTS.defaultThemePresetId,
+            accessContactNote:
+              typeof d.accessContactNote === 'string'
+                ? d.accessContactNote.slice(0, 240)
+                : DEFAULT_SITE_DEFAULTS.accessContactNote,
+            updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : '',
+          });
+        } else {
+          setSiteDefaults(DEFAULT_SITE_DEFAULTS);
+        }
+      },
+      () => {
+        if (isMountedRef.current) {
+          setSiteDefaults(DEFAULT_SITE_DEFAULTS);
+        }
+      }
+    );
+
+    return () => {
+      unsubAccess();
+      unsubDefaults();
+    };
   }, []);
 
   useEffect(() => {
@@ -968,6 +1096,45 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return () => unsub();
     }
   }, [authReady, isAuthenticated, userEmailLower, isSuperAdmin]);
+
+  // Main Site Admin oversight list of all hosted tournaments (active only on Site Admin Settings page)
+  useEffect(() => {
+    if (!authReady || !isSuperAdmin || activeTournamentId || homeView !== 'site-admin') {
+      if (!isSuperAdmin) {
+        setAllSiteTournaments([]);
+        setAllSiteTournamentsError(null);
+      }
+      setAllSiteTournamentsLoading(false);
+      return;
+    }
+
+    setAllSiteTournamentsLoading(true);
+    setAllSiteTournamentsError(null);
+
+    const allQ = query(collection(db, 'tournaments'));
+    const unsub = onSnapshot(
+      allQ,
+      (snap) => {
+        if (!isMountedRef.current) return;
+        const list = snap.docs
+          .map((d) => toTournamentSummary(sanitizeTournamentData(d.data() as Record<string, any>, d.id)))
+          .sort((a, b) => (b.lastUpdated || '').localeCompare(a.lastUpdated || ''));
+        setAllSiteTournaments(list);
+        setAllSiteTournamentsLoading(false);
+        setAllSiteTournamentsError(null);
+      },
+      (err) => {
+        if (!isMountedRef.current) return;
+        console.warn('Site admin tournaments oversight error:', err);
+        setAllSiteTournamentsLoading(false);
+        setAllSiteTournamentsError(
+          'Deploy the updated firestore.rules in Firebase Console to enable site-wide tournament listing.'
+        );
+      }
+    );
+
+    return () => unsub();
+  }, [authReady, isSuperAdmin, activeTournamentId, homeView]);
 
   // Subscribe to all tournaments owned by or shared with the signed-in user
   useEffect(() => {
@@ -1486,7 +1653,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const ownerEmailLower = currentUser.email.toLowerCase();
 
     // Enforce creator access control before generating/saving
-    const callerIsSuperAdmin = LEGACY_PRIMARY_EMAILS.includes(ownerEmailLower);
+    const callerIsSuperAdmin = ownerEmailLower === MAIN_SITE_ADMIN_EMAIL;
     if (!callerIsSuperAdmin) {
       let openAccess = creatorAccessMode === 'open';
       let approvedSelf = isSelfApprovedCreator;
@@ -1506,7 +1673,8 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
       if (!openAccess && !approvedSelf) {
         throw new Error(
-          'Tournament creation is currently restricted to approved organizers. Contact the site administrator to request creator access.'
+          siteDefaults.accessContactNote ||
+            `Tournament creation is currently restricted to approved organizers. Contact ${MAIN_SITE_ADMIN_EMAIL} to request creator access.`
         );
       }
     }
@@ -1641,6 +1809,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setOwnedTournaments((prev) => prev.filter((t) => t.id !== tournamentId));
     setSharedTournaments((prev) => prev.filter((t) => t.id !== tournamentId));
     setLegacyTournaments((prev) => prev.filter((t) => t.id !== tournamentId));
+    setAllSiteTournaments((prev) => prev.filter((t) => t.id !== tournamentId));
 
     try {
       await fetch(`/api/tournaments/${encodeURIComponent(tournamentId)}`, {
@@ -1961,13 +2130,15 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setIsLegacyDelegatedConvenor(false);
     setApprovedCreators([]);
     setIsSelfApprovedCreator(false);
+    setAllSiteTournaments([]);
+    setHomeView('hub');
   };
 
   const setCreatorAccessMode = async (
     mode: CreatorAccessMode
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!isSuperAdmin) {
-      return { ok: false, error: 'Only the site administrator can change creator access policy.' };
+      return { ok: false, error: 'Only the main site administrator can change creator access policy.' };
     }
     try {
       await setDoc(doc(db, 'app_settings', 'creator_access'), {
@@ -1988,20 +2159,51 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
+  const saveSiteDefaults = async (
+    next: Omit<SiteDefaultsSettings, 'updatedAt'>
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the main site administrator can save site defaults.' };
+    }
+    const payload: SiteDefaultsSettings = {
+      hubTitle: (next.hubTitle || 'Tournament Hub').trim().slice(0, 80) || 'Tournament Hub',
+      defaultSubtitle: (next.defaultSubtitle || '').trim().slice(0, 160),
+      defaultFormat: next.defaultFormat,
+      defaultPoolBestOf: next.defaultPoolBestOf === 5 ? 5 : 3,
+      defaultPlayoffBestOf: next.defaultPlayoffBestOf === 3 ? 3 : 5,
+      defaultThemePresetId: (next.defaultThemePresetId || 'navy-sky').trim().slice(0, 60),
+      accessContactNote: (next.accessContactNote || '').trim().slice(0, 240),
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      await setDoc(doc(db, 'app_settings', 'site_defaults'), payload);
+      setSiteDefaults(payload);
+      return { ok: true };
+    } catch (err) {
+      const msg = extractSaveErrorMessage(err);
+      return {
+        ok: false,
+        error: msg.includes('permission') || msg.includes('insufficient')
+          ? 'Missing Firestore permission. Deploy the updated firestore.rules in Firebase Console.'
+          : msg,
+      };
+    }
+  };
+
   const addApprovedCreator = async (
     rawEmail: string,
     rawLabel?: string
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!isSuperAdmin) {
-      return { ok: false, error: 'Only the site administrator can approve tournament creators.' };
+      return { ok: false, error: 'Only the main site administrator can approve tournament creators.' };
     }
     const email = rawEmail.trim().toLowerCase();
     const label = (rawLabel || '').trim().slice(0, 80);
     if (!email || email.length > 128 || !EMAIL_REGEX.test(email)) {
       return { ok: false, error: 'Please enter a valid Google email address.' };
     }
-    if (LEGACY_PRIMARY_EMAILS.includes(email)) {
-      return { ok: false, error: `${email} is already a site Super Admin.` };
+    if (email === MAIN_SITE_ADMIN_EMAIL) {
+      return { ok: false, error: `${email} is already the Main Site Admin.` };
     }
     const payload: ApprovedCreator = {
       email,
@@ -2063,7 +2265,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const payload: CoConvenor = {
         email,
         ...(label ? { label } : {}),
-        addedBy: userEmailLower || 'brentnevills@gmail.com',
+        addedBy: userEmailLower || MAIN_SITE_ADMIN_EMAIL,
         addedAt: new Date().toISOString(),
       };
       try {
@@ -2743,7 +2945,9 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     <TournamentContext.Provider
       value={{
         activeTournamentId,
+        homeView,
         openTournament,
+        openSiteAdminSettings,
         goHome,
         getShareableUrl,
         tournamentNotFound,
@@ -2751,6 +2955,9 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         myTournaments,
         myTournamentsLoading,
         myTournamentsError,
+        allSiteTournaments,
+        allSiteTournamentsLoading,
+        allSiteTournamentsError,
         createTournament,
         deleteTournament,
         isAuthenticated,
@@ -2761,6 +2968,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         creatorAccessMode,
         approvedCreators,
         creatorControlError,
+        siteDefaults,
         authReady,
         userEmail,
         userDisplayName,
@@ -2776,6 +2984,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         loginWithGoogle,
         logout,
         setCreatorAccessMode,
+        saveSiteDefaults,
         addApprovedCreator,
         removeApprovedCreator,
         addCoConvenor,

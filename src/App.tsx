@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { TournamentProvider, useTournament } from './context/TournamentContext';
 import { HomePage } from './components/HomePage';
+import { SiteAdminSettingsPage } from './components/SiteAdminSettingsPage';
 import { Header } from './components/Header';
 import { Navigation, TabKey } from './components/Navigation';
 import { PoolStandingsView } from './components/PoolStandingsView';
@@ -22,11 +23,13 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 function TournamentApp() {
   const {
     activeTournamentId,
+    homeView,
     goHome,
     tournamentNotFound,
     isLoading,
     tournament,
     isAdmin,
+    isSuperAdmin,
   } = useTournament();
 
   const [activeTab, setActiveTab] = useState<TabKey>('standings');
@@ -101,8 +104,11 @@ function TournamentApp() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeTournamentId]);
 
-  // Homepage view when no tournament ID (?t=...) is selected
+  // Homepage or Main Site Admin Settings page when no tournament ID (?t=...) is selected
   if (!activeTournamentId) {
+    if (homeView === 'site-admin' && isSuperAdmin) {
+      return <SiteAdminSettingsPage />;
+    }
     return <HomePage />;
   }
 

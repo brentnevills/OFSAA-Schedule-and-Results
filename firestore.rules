@@ -35,15 +35,14 @@ service cloud.firestore {
       return request.auth.token.email is string ? request.auth.token.email.lower() : '';
     }
 
-    // Super Admin & Legacy Convenors
+    // Main Site Admin (brent.nevills@gmail.com) & Legacy Convenors
     function isSuperAdmin() {
-      return isSignedIn() &&
-             (userEmailLower() == 'brentnevills@gmail.com' ||
-              userEmailLower() == 'brent.nevills@sccdsb.net');
+      return isSignedIn() && userEmailLower() == 'brent.nevills@gmail.com';
     }
 
     function isLegacyPrimaryConvenor() {
-      return isSuperAdmin();
+      return isSuperAdmin() ||
+             (isSignedIn() && userEmailLower() == 'brent.nevills@sccdsb.net');
     }
 
     function isLegacyDelegatedConvenor() {
@@ -119,6 +118,29 @@ service cloud.firestore {
              data.mode in ['allowlist', 'open'] &&
              data.updatedAt is string &&
              data.updatedAt.size() <= 64;
+    }
+
+    function isValidSiteDefaultsDoc(data) {
+      return data.keys().hasAll(['hubTitle', 'defaultSubtitle', 'defaultFormat', 'defaultPoolBestOf', 'defaultPlayoffBestOf', 'accessContactNote', 'updatedAt']) &&
+             data.keys().hasOnly(['hubTitle', 'defaultSubtitle', 'defaultFormat', 'defaultPoolBestOf', 'defaultPlayoffBestOf', 'defaultThemePresetId', 'accessContactNote', 'updatedAt']) &&
+             data.hubTitle is string && data.hubTitle.size() > 0 && data.hubTitle.size() <= 80 &&
+             data.defaultSubtitle is string && data.defaultSubtitle.size() <= 160 &&
+             data.defaultFormat in [
+               'pool_then_bracket',
+               'pool_repool_bracket',
+               'power_pools_bracket',
+               'pool_placement',
+               'bracket_only',
+               'double_elimination',
+               'pool_only',
+               'round_robin_double',
+               'custom'
+             ] &&
+             data.defaultPoolBestOf in [3, 5] &&
+             data.defaultPlayoffBestOf in [3, 5] &&
+             (!('defaultThemePresetId' in data) || (data.defaultThemePresetId is string && data.defaultThemePresetId.size() <= 60)) &&
+             data.accessContactNote is string && data.accessContactNote.size() <= 240 &&
+             data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
     function isValidTournament(data) {
@@ -220,14 +242,15 @@ service cloud.firestore {
       allow get: if true;
     }
 
-    // Global creator access mode setting (non-PII singleton config controlled exclusively by Super Admin)
+    // Global platform & creator access settings (non-PII singleton configs controlled exclusively by Main Site Admin)
     match /app_settings/{settingId} {
-      allow get: if settingId == 'creator_access';
+      allow get: if settingId == 'creator_access' || settingId == 'site_defaults';
       allow list: if false;
       allow create, update: if isSuperAdmin() &&
-                               settingId == 'creator_access' &&
-                               isValidCreatorAccessDoc(incoming());
-      allow delete: if isSuperAdmin() && settingId == 'creator_access';
+                               ((settingId == 'creator_access' && isValidCreatorAccessDoc(incoming())) ||
+                                (settingId == 'site_defaults' && isValidSiteDefaultsDoc(incoming())));
+      allow delete: if isSuperAdmin() &&
+                       (settingId == 'creator_access' || settingId == 'site_defaults');
     }
 
     // Approved tournament creators allowlist (strictly isolated PII: only Super Admin lists/manages; user can check own doc)
@@ -253,7 +276,10 @@ service cloud.firestore {
       allow get: if isValidConvenorId(convenorEmail) &&
                     isSignedIn() &&
                     (isLegacyPrimaryConvenor() || userEmailLower() == convenorEmail);
-      allow list: if isLegacyPrimaryConvenor() && resource.data.addedBy == 'brentnevills@gmail.com';
+      allow list: if isLegacyPrimaryConvenor() &&
+                     (resource.data.addedBy == 'brent.nevills@gmail.com' ||
+                      resource.data.addedBy == 'brent.nevills@sccdsb.net' ||
+                      resource.data.addedBy == 'brentnevills@gmail.com');
       allow create: if isLegacyPrimaryConvenor() &&
                        isValidConvenorId(convenorEmail) &&
                        isValidConvenorDoc(incoming(), convenorEmail);
@@ -274,7 +300,8 @@ service cloud.firestore {
     match /tournaments/{tournamentId} {
       allow get: if isValidId(tournamentId);
       allow list: if isSignedIn() &&
-                     (resource.data.ownerUid == request.auth.uid ||
+                     (isSuperAdmin() ||
+                      resource.data.ownerUid == request.auth.uid ||
                       (request.auth.token.email is string &&
                        resource.data.collaboratorEmails is list &&
                        request.auth.token.email.lower() in resource.data.collaboratorEmails));
@@ -298,7 +325,7 @@ service cloud.firestore {
                        );
       allow delete: if isSignedIn() &&
                        isValidId(tournamentId) &&
-                       (isTournamentOwner(existing()) || isLegacyTournamentAdmin(tournamentId, existing()));
+                       (isTournamentOwner(existing()) || isLegacyTournamentAdmin(tournamentId, existing()) || isSuperAdmin());
     }
 
     // Per-team & tournament brand logos stored independently and scoped by parent tournament permissions

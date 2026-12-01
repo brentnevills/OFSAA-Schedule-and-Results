@@ -225,13 +225,13 @@
     },
     "CreatorAccessSettings": {
       "title": "CreatorAccessSettings",
-      "description": "Global setting controlling whether tournament creation is restricted to Super Admin allowlist or open to all signed-in accounts",
+      "description": "Global setting controlling whether tournament creation is restricted to Main Site Admin allowlist or open to all signed-in accounts",
       "type": "object",
       "properties": {
         "mode": {
           "type": "string",
           "enum": ["allowlist", "open"],
-          "description": "allowlist = only Super Admins & approved creators; open = anyone signed in"
+          "description": "allowlist = only Main Site Admin & approved creators; open = anyone signed in"
         },
         "updatedAt": {
           "type": "string",
@@ -240,20 +240,84 @@
         }
       },
       "required": ["mode", "updatedAt"]
+    },
+    "SiteDefaultsSettings": {
+      "title": "SiteDefaultsSettings",
+      "description": "Global site hub title, default new-tournament settings, and restricted-access contact message managed exclusively by the Main Site Admin",
+      "type": "object",
+      "properties": {
+        "hubTitle": {
+          "type": "string",
+          "description": "Site hub brand title shown in top navigation",
+          "maxLength": 80
+        },
+        "defaultSubtitle": {
+          "type": "string",
+          "description": "Default subtitle prefilled when creating a new tournament",
+          "maxLength": 160
+        },
+        "defaultFormat": {
+          "type": "string",
+          "enum": [
+            "pool_then_bracket",
+            "pool_repool_bracket",
+            "power_pools_bracket",
+            "pool_placement",
+            "bracket_only",
+            "double_elimination",
+            "pool_only",
+            "round_robin_double",
+            "custom"
+          ],
+          "description": "Default tournament format preselected in the Create Studio"
+        },
+        "defaultPoolBestOf": {
+          "type": "number",
+          "description": "Default pool play match format (3 or 5)"
+        },
+        "defaultPlayoffBestOf": {
+          "type": "number",
+          "description": "Default playoff match format (3 or 5)"
+        },
+        "defaultThemePresetId": {
+          "type": "string",
+          "description": "Default theme preset ID for new tournaments",
+          "maxLength": 60
+        },
+        "accessContactNote": {
+          "type": "string",
+          "description": "Custom instructions shown to non-approved users when creator allowlist is active",
+          "maxLength": 240
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last update",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "hubTitle",
+        "defaultSubtitle",
+        "defaultFormat",
+        "defaultPoolBestOf",
+        "defaultPlayoffBestOf",
+        "accessContactNote",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/tournaments/{tournamentId}": {
       "schema": "Tournament",
-      "description": "Multi-tenant tournaments: public get by shareable ID, scoped list for owner/collaborators, creator-gated create, owner/collaborator writes"
+      "description": "Multi-tenant tournaments: public get by shareable ID, scoped list for owner/collaborators/main-site-admin, creator-gated create, owner/collaborator writes"
     },
     "/tournament_creators/{creatorEmail}": {
       "schema": "TournamentCreator",
-      "description": "Approved tournament creators managed exclusively by the Super Admin"
+      "description": "Approved tournament creators managed exclusively by the Main Site Admin"
     },
     "/app_settings/{settingId}": {
       "schema": "CreatorAccessSettings",
-      "description": "Global tournament creation access mode managed by the Super Admin"
+      "description": "Global site settings (creator_access & site_defaults) managed exclusively by the Main Site Admin"
     },
     "/convenors/{convenorEmail}": {
       "schema": "Convenor",
