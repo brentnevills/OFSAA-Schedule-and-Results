@@ -71,7 +71,7 @@ export const Header: React.FC<HeaderProps> = ({
               type="button"
               onClick={goHome}
               className="p-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-t-primary-fg transition-colors shrink-0"
-              title={isAuthenticated ? 'Back to My Tournaments' : 'Back to Tournament Hub Home'}
+              title={isAuthenticated ? 'Back to My Tournaments' : 'Back to ScoreBox Home'}
               aria-label="Back to Home"
             >
               <Home className="w-4 h-4 text-t-accent" />

@@ -238,6 +238,18 @@
           "description": "ISO timestamp when organizer pass was unlocked",
           "maxLength": 64
         },
+        "tournamentCredits": {
+          "type": "number",
+          "description": "Remaining per-tournament creation credits granted via licensing code and fee payment"
+        },
+        "tournamentsCreatedCount": {
+          "type": "number",
+          "description": "Total tournaments created under this creator pass"
+        },
+        "unlimitedAccess": {
+          "type": "boolean",
+          "description": "Whether this approved creator has unlimited tournament creation without per-tournament credits"
+        },
         "addedBy": {
           "type": "string",
           "format": "email",
@@ -247,6 +259,11 @@
         "addedAt": {
           "type": "string",
           "description": "ISO timestamp when creator access was granted",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp when creator access or credit balance was last updated",
           "maxLength": 64
         }
       },

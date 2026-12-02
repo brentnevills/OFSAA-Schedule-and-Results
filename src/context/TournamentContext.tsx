@@ -91,8 +91,12 @@ export interface ApprovedCreator {
   licenseCode?: string;
   paidUnlock?: boolean;
   unlockedAt?: string;
+  tournamentCredits?: number;
+  tournamentsCreatedCount?: number;
+  unlimitedAccess?: boolean;
   addedBy: string;
   addedAt: string;
+  updatedAt?: string;
 }
 
 export type CreatorAccessMode = 'allowlist' | 'open';
@@ -102,10 +106,10 @@ export const DEFAULT_BILLING_CONFIG: BillingConfigSettings = {
   defaultAnnualFeeCents: 25000,
   defaultPerTournamentFeeCents: 2500,
   currency: 'CAD',
-  enforceLicensing: false,
+  enforceLicensing: true,
   allowPayAsYouGoInvoicing: true,
   paymentInstructions:
-    'Interac e-Transfer or School Board PO/Cheque payable to Tournament Hub. Include your League Name & request reference, or pay online by card if enabled.',
+    'Platform & Firebase hosting charges are included by the site owner. Pay online by card, send Interac e-Transfer to brent.nevills@gmail.com, or email brent.nevills@gmail.com for the cheque mailing address (include your League Name & Licensing Code).',
   updatedAt: '',
 };
 
@@ -121,16 +125,17 @@ export interface SiteDefaultsSettings {
 }
 
 export const MAIN_SITE_ADMIN_EMAIL = 'brent.nevills@gmail.com';
+export const MAIN_SITE_ADMIN_EMAILS = ['brent.nevills@gmail.com', 'brentnevills@gmail.com'];
 
 export const DEFAULT_SITE_DEFAULTS: SiteDefaultsSettings = {
-  hubTitle: 'Tournament Hub',
+  hubTitle: 'ScoreBox',
   defaultSubtitle: 'Varsity Division · Live Schedule & Results',
   defaultFormat: 'pool_then_bracket',
   defaultPoolBestOf: 3,
   defaultPlayoffBestOf: 5,
   defaultThemePresetId: DEFAULT_TOURNAMENT_THEME.presetId || 'navy-sky',
   accessContactNote:
-    'Tournament creation is currently restricted to approved organizers. Contact brent.nevills@gmail.com to request creator access.',
+    'Enter an active licensing code and pay the organizer fee to unlock tournament creation, or apply for an annual league license.',
   updatedAt: '',
 };
 
@@ -213,11 +218,22 @@ interface TournamentContextType {
   addApprovedCreator: (
     email: string,
     label?: string,
-    options?: { leagueId?: string; leagueName?: string; role?: 'league_admin' | 'organizer' }
+    options?: {
+      leagueId?: string;
+      leagueName?: string;
+      role?: 'league_admin' | 'organizer';
+      tournamentCredits?: number;
+      unlimitedAccess?: boolean;
+    }
   ) => Promise<{ ok: boolean; error?: string }>;
   updateApprovedCreatorLeague: (
     email: string,
     options: { label?: string; leagueId?: string; leagueName?: string; role?: 'league_admin' | 'organizer' }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  grantCreatorCredits: (
+    email: string,
+    creditsDelta: number,
+    options?: { unlimitedAccess?: boolean }
   ) => Promise<{ ok: boolean; error?: string }>;
   removeApprovedCreator: (email: string) => Promise<{ ok: boolean; error?: string }>;
   validateLicenseCode: (
@@ -396,7 +412,7 @@ const LOCAL_MY_INDEX_PREFIX = 'tournament_hub_my_list_v1_';
 const LOGOS_CACHE_KEY = 'tournament_cloud_logos_v2';
 const LEGACY_LOGOS_CACHE_KEY = 'ofsaa_cloud_logos_v1';
 const LEGACY_TOURNAMENT_DOC_ID = 'ofsaa_boys_aaa_2026';
-const LEGACY_PRIMARY_EMAILS = [MAIN_SITE_ADMIN_EMAIL, 'brent.nevills@sccdsb.net'];
+const LEGACY_PRIMARY_EMAILS = [...MAIN_SITE_ADMIN_EMAILS, 'brent.nevills@sccdsb.net'];
 const TOURNAMENT_BRAND_LOGO_ID = 'tournament_brand_logo';
 const EMAIL_REGEX = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
 const CLOUD_LOGO_PREFIX = 'cloud-logo://';
@@ -979,7 +995,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!activeTournamentId) {
       applyThemeCssVariables(DEFAULT_TOURNAMENT_THEME);
       if (typeof document !== 'undefined') {
-        document.title = 'Tournament Hub — Create, Manage & Share Live Tournaments';
+        document.title = `${siteDefaults.hubTitle || 'ScoreBox'} — Create, Manage & Share Live Tournaments`;
       }
       return;
     }
@@ -987,7 +1003,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (typeof document !== 'undefined' && tournament.name) {
       document.title = `${tournament.name} · Live Scores & Standings`;
     }
-  }, [activeTournamentId, tournament.theme, tournament.name]);
+  }, [activeTournamentId, tournament.theme, tournament.name, siteDefaults.hubTitle]);
 
   // Derived permissions for current signed-in user & current tournament
   const isAuthenticated = Boolean(authUser && authUser.emailVerified);
@@ -1036,7 +1052,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const isAdmin = isOwnerOfCurrent || isCollaboratorOfCurrent;
   const isPrimaryAdmin = isOwnerOfCurrent;
-  const isSuperAdmin = isAuthenticated && userEmailLower === MAIN_SITE_ADMIN_EMAIL;
+  const isSuperAdmin = isAuthenticated && MAIN_SITE_ADMIN_EMAILS.includes(userEmailLower);
 
   const myLeague = useMemo<LeagueOrganization | null>(() => {
     if (!isAuthenticated || !userEmailLower) return null;
@@ -1049,29 +1065,52 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const licenseBlockReason = useMemo<string | null>(() => {
     if (!isAuthenticated || isSuperAdmin) return null;
-    if (creatorAccessMode !== 'open' && !isSelfApprovedCreator) return null;
-    if (myCreatorRecord?.paidUnlock) return null;
-    if (!billingConfig.enforceLicensing) return null;
-
-    if (!myLeague) {
-      return `Enter a valid licensing code and complete the organizer fee (${formatCurrencyCents(
+    if (creatorAccessMode !== 'open' && !isSelfApprovedCreator) {
+      return `Enter a valid licensing code and pay the organizer fee (${formatCurrencyCents(
         billingConfig.defaultPerTournamentFeeCents,
         billingConfig.currency
-      )}) to unlock tournament creation, or contact ${MAIN_SITE_ADMIN_EMAIL}.`;
+      )} per tournament) to unlock tournament creation.`;
     }
-    if (myLeague.licenseStatus !== 'active') {
-      return `Your league license (${myLeague.name}) is currently ${myLeague.licenseStatus}. Renew or activate the annual license to create new tournaments.`;
+    if (!billingConfig.enforceLicensing) return null;
+
+    if (myCreatorRecord?.unlimitedAccess) return null;
+    if ((myCreatorRecord?.tournamentCredits ?? 0) >= 1) return null;
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    if (myLeague) {
+      if (myLeague.licenseStatus !== 'active') {
+        return `Your league license (${myLeague.name}) is currently ${myLeague.licenseStatus}. Renew the annual license or pay the per-tournament fee with a licensing code.`;
+      }
+      if (myLeague.licenseExpiresAt && myLeague.licenseExpiresAt < todayStr) {
+        return `${myLeague.name} annual license expired on ${myLeague.licenseExpiresAt}. Renew the annual license or pay per tournament with a licensing code.`;
+      }
+      if (myLeague.billingModel === 'credits' && myLeague.tournamentCredits < 1) {
+        return `${myLeague.name} has 0 league credits remaining. Enter a licensing code and pay ${formatCurrencyCents(
+          myLeague.perTournamentFeeCents,
+          billingConfig.currency
+        )} to unlock your next tournament.`;
+      }
+      return null;
     }
-    if (myLeague.billingModel === 'credits' && myLeague.tournamentCredits < 1) {
-      return `${myLeague.name} has 0 tournament credits remaining. Request or purchase a credit pack to create another tournament.`;
+
+    if (isSelfApprovedCreator) {
+      return `You have 0 tournament credits remaining. Enter your licensing code and pay the ${formatCurrencyCents(
+        billingConfig.defaultPerTournamentFeeCents,
+        billingConfig.currency
+      )} per-tournament fee to create another tournament.`;
     }
-    return null;
+
+    return `Enter a valid licensing code and complete the organizer fee (${formatCurrencyCents(
+      billingConfig.defaultPerTournamentFeeCents,
+      billingConfig.currency
+    )}) to unlock tournament creation, or contact ${MAIN_SITE_ADMIN_EMAIL}.`;
   }, [
     isAuthenticated,
     isSuperAdmin,
     creatorAccessMode,
     isSelfApprovedCreator,
-    myCreatorRecord?.paidUnlock,
+    myCreatorRecord?.unlimitedAccess,
+    myCreatorRecord?.tournamentCredits,
     billingConfig.enforceLicensing,
     billingConfig.defaultPerTournamentFeeCents,
     billingConfig.currency,
@@ -1209,8 +1248,12 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             d.defaultFormat !== ('16-team' as TournamentFormatMode)
             ? (d.defaultFormat as TournamentFormatMode)
             : DEFAULT_SITE_DEFAULTS.defaultFormat;
+          const rawHubTitle = (d.hubTitle || '').trim();
           setSiteDefaults({
-            hubTitle: (d.hubTitle || DEFAULT_SITE_DEFAULTS.hubTitle).slice(0, 80),
+            hubTitle:
+              !rawHubTitle || rawHubTitle === 'Tournament Hub'
+                ? DEFAULT_SITE_DEFAULTS.hubTitle
+                : rawHubTitle.slice(0, 80),
             defaultSubtitle:
               typeof d.defaultSubtitle === 'string'
                 ? d.defaultSubtitle.slice(0, 160)
@@ -1257,14 +1300,21 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                 ? b.defaultPerTournamentFeeCents
                 : DEFAULT_BILLING_CONFIG.defaultPerTournamentFeeCents,
             currency: b.currency === 'USD' ? 'USD' : 'CAD',
-            enforceLicensing: Boolean(b.enforceLicensing),
+            enforceLicensing:
+              typeof b.enforceLicensing === 'boolean'
+                ? b.enforceLicensing
+                : DEFAULT_BILLING_CONFIG.enforceLicensing,
             allowPayAsYouGoInvoicing:
               typeof b.allowPayAsYouGoInvoicing === 'boolean'
                 ? b.allowPayAsYouGoInvoicing
                 : true,
             paymentInstructions:
               typeof b.paymentInstructions === 'string'
-                ? b.paymentInstructions.slice(0, 500)
+                ? /school\s*board\s*po|wabash\s*line|n0p\s*2k0/i.test(b.paymentInstructions)
+                  ? DEFAULT_BILLING_CONFIG.paymentInstructions
+                  : b.paymentInstructions
+                      .replace(/payable to Tournament Hub/g, 'payable to ScoreBox')
+                      .slice(0, 500)
                 : DEFAULT_BILLING_CONFIG.paymentInstructions,
             updatedAt: typeof b.updatedAt === 'string' ? b.updatedAt : '',
           });
@@ -1313,8 +1363,14 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               licenseCode: data.licenseCode || '',
               paidUnlock: Boolean(data.paidUnlock),
               unlockedAt: data.unlockedAt || '',
+              tournamentCredits:
+                typeof data.tournamentCredits === 'number' ? data.tournamentCredits : 0,
+              tournamentsCreatedCount:
+                typeof data.tournamentsCreatedCount === 'number' ? data.tournamentsCreatedCount : 0,
+              unlimitedAccess: Boolean(data.unlimitedAccess),
               addedBy: data.addedBy || userEmailLower,
               addedAt: data.addedAt || '',
+              updatedAt: data.updatedAt || '',
             };
           });
           list.sort((a, b) => a.email.localeCompare(b.email));
@@ -1351,8 +1407,14 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               licenseCode: data.licenseCode || '',
               paidUnlock: Boolean(data.paidUnlock),
               unlockedAt: data.unlockedAt || '',
+              tournamentCredits:
+                typeof data.tournamentCredits === 'number' ? data.tournamentCredits : 0,
+              tournamentsCreatedCount:
+                typeof data.tournamentsCreatedCount === 'number' ? data.tournamentsCreatedCount : 0,
+              unlimitedAccess: Boolean(data.unlimitedAccess),
               addedBy: data.addedBy || '',
               addedAt: data.addedAt || '',
+              updatedAt: data.updatedAt || '',
             });
           } else {
             setIsSelfApprovedCreator(false);
@@ -2058,15 +2120,15 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const versionStamp = String(Date.now());
     const ownerEmailLower = currentUser.email.toLowerCase();
 
-    // Enforce creator access control & league licensing before generating/saving
-    const callerIsSuperAdmin = ownerEmailLower === MAIN_SITE_ADMIN_EMAIL;
+    // Enforce creator access control, organizer credits, & league licensing before generating/saving
+    const callerIsSuperAdmin = MAIN_SITE_ADMIN_EMAILS.includes(ownerEmailLower);
     let resolvedCreatorLeagueId = myCreatorRecord?.leagueId || myLeague?.id || '';
     let activeLeagueForBilling: LeagueOrganization | null = myLeague;
+    let latestCreatorRecord: ApprovedCreator | null = myCreatorRecord;
 
     if (!callerIsSuperAdmin) {
       let openAccess = creatorAccessMode === 'open';
       let approvedSelf = isSelfApprovedCreator;
-      let hasPaidOrganizerPass = Boolean(myCreatorRecord?.paidUnlock);
       try {
         const [accessSnap, selfSnap, billingSnap] = await Promise.all([
           getDoc(doc(db, 'app_settings', 'creator_access')).catch(() => null),
@@ -2078,12 +2140,9 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         }
         if (selfSnap?.exists()) {
           approvedSelf = true;
-          const cData = selfSnap.data() as ApprovedCreator;
-          if (cData.leagueId) {
-            resolvedCreatorLeagueId = cData.leagueId;
-          }
-          if (cData.paidUnlock) {
-            hasPaidOrganizerPass = true;
+          latestCreatorRecord = selfSnap.data() as ApprovedCreator;
+          if (latestCreatorRecord.leagueId) {
+            resolvedCreatorLeagueId = latestCreatorRecord.leagueId;
           }
         }
         if (!openAccess && !approvedSelf) {
@@ -2094,25 +2153,45 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         }
 
         const enforceLic = billingSnap?.exists()
-          ? Boolean((billingSnap.data() as Partial<BillingConfigSettings>).enforceLicensing)
+          ? typeof (billingSnap.data() as Partial<BillingConfigSettings>).enforceLicensing === 'boolean'
+            ? Boolean((billingSnap.data() as Partial<BillingConfigSettings>).enforceLicensing)
+            : DEFAULT_BILLING_CONFIG.enforceLicensing
           : billingConfig.enforceLicensing;
 
-        if (resolvedCreatorLeagueId && (!activeLeagueForBilling || activeLeagueForBilling.id !== resolvedCreatorLeagueId)) {
+        if (
+          resolvedCreatorLeagueId &&
+          (!activeLeagueForBilling || activeLeagueForBilling.id !== resolvedCreatorLeagueId)
+        ) {
           const lSnap = await getDoc(doc(db, 'leagues', resolvedCreatorLeagueId)).catch(() => null);
           if (lSnap?.exists()) {
             activeLeagueForBilling = lSnap.data() as LeagueOrganization;
           }
         }
 
-        if (enforceLic && !hasPaidOrganizerPass) {
+        const hasPersonalCredits = (latestCreatorRecord?.tournamentCredits ?? 0) >= 1;
+        const hasUnlimited = Boolean(latestCreatorRecord?.unlimitedAccess);
+
+        if (enforceLic && !hasPersonalCredits && !hasUnlimited) {
           if (!activeLeagueForBilling) {
             throw new Error(
-              `A verified licensing code & organizer fee payment or active league license is required to create tournaments. Contact ${MAIN_SITE_ADMIN_EMAIL}.`
+              `You have 0 tournament credits remaining. Enter your licensing code & pay the organizer fee (${formatCurrencyCents(
+                billingConfig.defaultPerTournamentFeeCents,
+                billingConfig.currency
+              )}) to unlock tournament creation.`
             );
           }
+          const todayStr = nowIso.slice(0, 10);
           if (activeLeagueForBilling.licenseStatus !== 'active') {
             throw new Error(
-              `Your league license (${activeLeagueForBilling.name}) is currently ${activeLeagueForBilling.licenseStatus}. Renew the annual license before creating a tournament.`
+              `Your league license (${activeLeagueForBilling.name}) is currently ${activeLeagueForBilling.licenseStatus}. Renew the annual license or pay per tournament using a licensing code.`
+            );
+          }
+          if (
+            activeLeagueForBilling.licenseExpiresAt &&
+            activeLeagueForBilling.licenseExpiresAt < todayStr
+          ) {
+            throw new Error(
+              `${activeLeagueForBilling.name} annual license expired on ${activeLeagueForBilling.licenseExpiresAt}. Renew the license or purchase a tournament credit.`
             );
           }
           if (
@@ -2120,7 +2199,10 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             activeLeagueForBilling.tournamentCredits < 1
           ) {
             throw new Error(
-              `${activeLeagueForBilling.name} has 0 tournament credits remaining. Purchase or request a credit pack to create another tournament.`
+              `${activeLeagueForBilling.name} has 0 tournament credits remaining. Enter a licensing code and pay ${formatCurrencyCents(
+                activeLeagueForBilling.perTournamentFeeCents,
+                billingConfig.currency
+              )} to create another tournament.`
             );
           }
         }
@@ -2169,35 +2251,49 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     generated.createdAt = nowIso;
     generated.lastUpdated = nowIso;
 
-    // Step 1: Write parent tournament document first so security rule Master Gate checks pass
+    // Step 1: Atomically create the tournament, log the fee entry, and consume 1 credit / update league balance
     const initialClean = JSON.parse(JSON.stringify(generated));
-    try {
-      await setDoc(doc(db, 'tournaments', newId), initialClean);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `tournaments/${newId}`);
-    }
-
-    // Step 1b: Log per-tournament fee entry & update league credits / unbilled usage balance
-    try {
-      const ledgerId = `tfee_${newId}_${Date.now().toString(36)}`.slice(0, 120);
-      const useLeague = activeLeagueForBilling;
-      const isCreditConsume = Boolean(
+    const ledgerId = `tfee_${newId}_${Date.now().toString(36)}`.slice(0, 120);
+    const useLeague = activeLeagueForBilling;
+    const consumePersonalCredit =
+      !callerIsSuperAdmin && (latestCreatorRecord?.tournamentCredits ?? 0) >= 1;
+    const consumeLeagueCredit =
+      !callerIsSuperAdmin &&
+      !consumePersonalCredit &&
+      Boolean(
         useLeague &&
           useLeague.licenseStatus === 'active' &&
           useLeague.billingModel === 'credits' &&
           useLeague.tournamentCredits >= 1
       );
-      const feeCents = useLeague
-        ? useLeague.perTournamentFeeCents
-        : billingConfig.defaultPerTournamentFeeCents;
+    const feeCents = useLeague
+      ? useLeague.perTournamentFeeCents
+      : billingConfig.defaultPerTournamentFeeCents;
 
-      const ledgerPayload: BillingLedgerEntry = callerIsSuperAdmin && !useLeague
+    const ledgerPayload: BillingLedgerEntry =
+      callerIsSuperAdmin && !useLeague
         ? {
             id: ledgerId,
             leagueId: 'site_admin',
             leagueName: 'Main Site Admin',
             entryType: 'tournament_fee',
             description: `Tournament created by Site Admin: ${generated.name}`.slice(0, 240),
+            tournamentId: newId,
+            tournamentName: generated.name.slice(0, 200),
+            creatorEmail: ownerEmailLower,
+            amountCents: 0,
+            currency: billingConfig.currency,
+            status: 'waived',
+            paymentMethod: 'manual',
+            createdAt: nowIso,
+          }
+        : latestCreatorRecord?.unlimitedAccess && !useLeague
+        ? {
+            id: ledgerId,
+            leagueId: 'approved_organizer',
+            leagueName: latestCreatorRecord.label || 'Approved Organizer',
+            entryType: 'tournament_fee',
+            description: `Tournament created (Unlimited Pass): ${generated.name}`.slice(0, 240),
             tournamentId: newId,
             tournamentName: generated.name.slice(0, 200),
             creatorEmail: ownerEmailLower,
@@ -2217,41 +2313,62 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             tournamentName: generated.name.slice(0, 200),
             creatorEmail: ownerEmailLower,
             amountCents: feeCents,
-            ...(isCreditConsume ? { creditsDelta: -1 } : {}),
+            ...(consumePersonalCredit || consumeLeagueCredit ? { creditsDelta: -1 } : {}),
             currency: billingConfig.currency,
-            status: isCreditConsume ? 'credited' : 'unpaid',
-            paymentMethod: isCreditConsume ? 'credit' : 'invoice_po',
+            status: consumePersonalCredit || consumeLeagueCredit ? 'credited' : 'unpaid',
+            paymentMethod: consumePersonalCredit || consumeLeagueCredit ? 'credit' : 'invoice_po',
             createdAt: nowIso,
           };
 
+    try {
       const batch = writeBatch(db);
+      batch.set(doc(db, 'tournaments', newId), initialClean);
       batch.set(doc(db, 'billing_ledger', ledgerId), ledgerPayload);
 
-      if (useLeague && useLeague.licenseStatus === 'active') {
-        const nextCredits =
-          useLeague.billingModel === 'credits'
-            ? Math.max(0, useLeague.tournamentCredits - 1)
-            : useLeague.tournamentCredits;
-        const nextUnbilled =
-          useLeague.billingModel === 'invoice'
-            ? useLeague.unbilledFeesCents + useLeague.perTournamentFeeCents
-            : useLeague.unbilledFeesCents;
+      if (consumePersonalCredit && latestCreatorRecord) {
+        const prevCredits = Math.max(1, Math.round(latestCreatorRecord.tournamentCredits || 1));
+        const prevCount = Math.max(0, Math.round(latestCreatorRecord.tournamentsCreatedCount || 0));
         batch.set(
-          doc(db, 'leagues', useLeague.id),
+          doc(db, 'tournament_creators', ownerEmailLower),
           {
-            ...useLeague,
-            tournamentCredits: nextCredits,
-            tournamentsCreatedCount: useLeague.tournamentsCreatedCount + 1,
-            unbilledFeesCents: nextUnbilled,
+            ...latestCreatorRecord,
+            tournamentCredits: prevCredits - 1,
+            tournamentsCreatedCount: prevCount + 1,
             updatedAt: nowIso,
           },
           { merge: true }
         );
       }
 
+      if (useLeague && useLeague.licenseStatus === 'active' && !callerIsSuperAdmin) {
+        if (consumeLeagueCredit) {
+          batch.set(
+            doc(db, 'leagues', useLeague.id),
+            {
+              ...useLeague,
+              tournamentCredits: Math.max(0, useLeague.tournamentCredits - 1),
+              tournamentsCreatedCount: useLeague.tournamentsCreatedCount + 1,
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+        } else if (!consumePersonalCredit && useLeague.billingModel === 'invoice') {
+          batch.set(
+            doc(db, 'leagues', useLeague.id),
+            {
+              ...useLeague,
+              tournamentsCreatedCount: useLeague.tournamentsCreatedCount + 1,
+              unbilledFeesCents: useLeague.unbilledFeesCents + useLeague.perTournamentFeeCents,
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+        }
+      }
+
       await batch.commit();
-    } catch (billingErr) {
-      console.warn('Tournament billing ledger sync notice:', billingErr);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `tournaments/${newId}`);
     }
 
     let finalLogoUrl = (input.logoUrl || '').trim();
@@ -2698,7 +2815,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return { ok: false, error: 'Only the main site administrator can save site defaults.' };
     }
     const payload: SiteDefaultsSettings = {
-      hubTitle: (next.hubTitle || 'Tournament Hub').trim().slice(0, 80) || 'Tournament Hub',
+      hubTitle: (next.hubTitle || 'ScoreBox').trim().slice(0, 80) || 'ScoreBox',
       defaultSubtitle: (next.defaultSubtitle || '').trim().slice(0, 160),
       defaultFormat: next.defaultFormat,
       defaultPoolBestOf: next.defaultPoolBestOf === 5 ? 5 : 3,
@@ -2760,7 +2877,13 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const addApprovedCreator = async (
     rawEmail: string,
     rawLabel?: string,
-    options?: { leagueId?: string; leagueName?: string; role?: 'league_admin' | 'organizer' }
+    options?: {
+      leagueId?: string;
+      leagueName?: string;
+      role?: 'league_admin' | 'organizer';
+      tournamentCredits?: number;
+      unlimitedAccess?: boolean;
+    }
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!isSuperAdmin) {
       return { ok: false, error: 'Only the main site administrator can approve tournament creators.' };
@@ -2770,19 +2893,28 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!email || email.length > 128 || !EMAIL_REGEX.test(email)) {
       return { ok: false, error: 'Please enter a valid Google email address.' };
     }
-    if (email === MAIN_SITE_ADMIN_EMAIL) {
+    if (MAIN_SITE_ADMIN_EMAILS.includes(email)) {
       return { ok: false, error: `${email} is already the Main Site Admin.` };
     }
     const cleanLeagueId = (options?.leagueId || '').trim().slice(0, 100);
     const cleanLeagueName = (options?.leagueName || '').trim().slice(0, 120);
+    const nowIso = new Date().toISOString();
+    const credits = Math.max(0, Math.min(10000, Math.round(options?.tournamentCredits ?? 0)));
+    const unlimited = options?.unlimitedAccess !== undefined ? Boolean(options.unlimitedAccess) : credits === 0;
     const payload: ApprovedCreator = {
       email,
       ...(label ? { label } : {}),
       ...(cleanLeagueId ? { leagueId: cleanLeagueId } : {}),
       ...(cleanLeagueName ? { leagueName: cleanLeagueName } : {}),
       ...(options?.role ? { role: options.role } : {}),
+      paidUnlock: true,
+      unlockedAt: nowIso,
+      tournamentCredits: credits,
+      tournamentsCreatedCount: 0,
+      unlimitedAccess: unlimited,
       addedBy: userEmailLower,
-      addedAt: new Date().toISOString(),
+      addedAt: nowIso,
+      updatedAt: nowIso,
     };
     try {
       await setDoc(doc(db, 'tournament_creators', email), payload);
@@ -2816,6 +2948,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const cleanLabel =
       options.label !== undefined ? options.label.trim().slice(0, 80) : existingCreator.label || '';
     const payload: ApprovedCreator = {
+      ...existingCreator,
       email,
       ...(cleanLabel ? { label: cleanLabel } : {}),
       ...(cleanLeagueId ? { leagueId: cleanLeagueId } : {}),
@@ -2823,6 +2956,45 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       ...(options.role ? { role: options.role } : {}),
       addedBy: existingCreator.addedBy || userEmailLower,
       addedAt: existingCreator.addedAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    if (!cleanLeagueId) {
+      delete payload.leagueId;
+      delete payload.leagueName;
+    }
+    try {
+      await setDoc(doc(db, 'tournament_creators', email), payload);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
+    }
+  };
+
+  const grantCreatorCredits = async (
+    rawEmail: string,
+    creditsDelta: number,
+    options?: { unlimitedAccess?: boolean }
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the main site administrator can adjust organizer credits.' };
+    }
+    const email = rawEmail.trim().toLowerCase();
+    const existingCreator = approvedCreators.find((c) => c.email === email);
+    if (!existingCreator) {
+      return { ok: false, error: 'Creator entry not found.' };
+    }
+    const nextCredits = Math.max(
+      0,
+      Math.min(10000, Math.round((existingCreator.tournamentCredits || 0) + creditsDelta))
+    );
+    const payload: ApprovedCreator = {
+      ...existingCreator,
+      tournamentCredits: nextCredits,
+      ...(options?.unlimitedAccess !== undefined
+        ? { unlimitedAccess: options.unlimitedAccess }
+        : {}),
+      paidUnlock: true,
+      updatedAt: new Date().toISOString(),
     };
     try {
       await setDoc(doc(db, 'tournament_creators', email), payload);
@@ -3480,6 +3652,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (req.requestType === 'organizer_unlock') {
         const requesterEmailLower = req.requesterEmail.toLowerCase();
         const existingCreator = approvedCreators.find((c) => c.email === requesterEmailLower);
+        const grantedCredits = Math.max(1, req.creditsRequested || 1);
         const creatorPayload: ApprovedCreator = {
           email: requesterEmailLower,
           label:
@@ -3493,9 +3666,16 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           role: existingCreator?.role || 'organizer',
           ...(req.licenseCode ? { licenseCode: req.licenseCode } : {}),
           paidUnlock: true,
-          unlockedAt: nowIso,
+          unlockedAt: existingCreator?.unlockedAt || nowIso,
+          tournamentCredits: Math.min(
+            10_000,
+            (existingCreator?.tournamentCredits || 0) + grantedCredits
+          ),
+          tournamentsCreatedCount: existingCreator?.tournamentsCreatedCount || 0,
+          unlimitedAccess: Boolean(existingCreator?.unlimitedAccess),
           addedBy: existingCreator?.addedBy || userEmailLower,
           addedAt: existingCreator?.addedAt || nowIso,
+          updatedAt: nowIso,
         };
         batch.set(doc(db, 'tournament_creators', requesterEmailLower), creatorPayload);
 
@@ -3508,17 +3688,6 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               updatedAt: nowIso,
             });
           }
-        }
-
-        if (targetLeague && req.creditsRequested > 0) {
-          batch.set(doc(db, 'leagues', targetLeague.id), {
-            ...targetLeague,
-            tournamentCredits: Math.min(
-              10_000,
-              targetLeague.tournamentCredits + req.creditsRequested
-            ),
-            updatedAt: nowIso,
-          });
         }
       } else if (req.requestType === 'new_league' && !targetLeague) {
         const nextYr = new Date();
@@ -3560,21 +3729,24 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         batch.set(doc(db, 'leagues', newLeagueId), targetLeague);
 
         // Also approve & link requester in tournament_creators
+        const requesterEmailLower = req.requesterEmail.toLowerCase();
+        const existingCreator = approvedCreators.find((c) => c.email === requesterEmailLower);
         const creatorPayload: ApprovedCreator = {
-          email: req.requesterEmail.toLowerCase(),
+          email: requesterEmailLower,
           label: `${req.leagueName} Admin`,
           leagueId: newLeagueId,
           leagueName: req.leagueName,
           role: 'league_admin',
           paidUnlock: true,
-          unlockedAt: nowIso,
-          addedBy: userEmailLower,
-          addedAt: nowIso,
+          unlockedAt: existingCreator?.unlockedAt || nowIso,
+          tournamentCredits: existingCreator?.tournamentCredits || 0,
+          tournamentsCreatedCount: existingCreator?.tournamentsCreatedCount || 0,
+          unlimitedAccess: Boolean(existingCreator?.unlimitedAccess),
+          addedBy: existingCreator?.addedBy || userEmailLower,
+          addedAt: existingCreator?.addedAt || nowIso,
+          updatedAt: nowIso,
         };
-        batch.set(
-          doc(db, 'tournament_creators', req.requesterEmail.toLowerCase()),
-          creatorPayload
-        );
+        batch.set(doc(db, 'tournament_creators', requesterEmailLower), creatorPayload);
       } else if (targetLeague) {
         const nextLeague: LeagueOrganization = { ...targetLeague, updatedAt: nowIso };
         if (req.requestType === 'annual_renewal' || req.requestType === 'new_league') {
@@ -3602,6 +3774,26 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           );
         }
         batch.set(doc(db, 'leagues', targetLeague.id), nextLeague);
+      } else if (req.requestType === 'credit_pack') {
+        const requesterEmailLower = req.requesterEmail.toLowerCase();
+        const existingCreator = approvedCreators.find((c) => c.email === requesterEmailLower);
+        const creatorPayload: ApprovedCreator = {
+          email: requesterEmailLower,
+          label: existingCreator?.label || 'Organizer Credit Pack',
+          role: existingCreator?.role || 'organizer',
+          paidUnlock: true,
+          unlockedAt: existingCreator?.unlockedAt || nowIso,
+          tournamentCredits: Math.min(
+            10_000,
+            (existingCreator?.tournamentCredits || 0) + Math.max(1, req.creditsRequested)
+          ),
+          tournamentsCreatedCount: existingCreator?.tournamentsCreatedCount || 0,
+          unlimitedAccess: Boolean(existingCreator?.unlimitedAccess),
+          addedBy: existingCreator?.addedBy || userEmailLower,
+          addedAt: existingCreator?.addedAt || nowIso,
+          updatedAt: nowIso,
+        };
+        batch.set(doc(db, 'tournament_creators', requesterEmailLower), creatorPayload);
       }
 
       const ledgerId = `req_${requestId}_${Date.now().toString(36)}`.slice(0, 120);
@@ -4543,6 +4735,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         saveBillingConfig,
         addApprovedCreator,
         updateApprovedCreatorLeague,
+        grantCreatorCredits,
         removeApprovedCreator,
         validateLicenseCode,
         saveLicenseCode,

@@ -156,24 +156,85 @@ app.post('/api/reset', (_req: Request, res: Response) => {
 });
 
 // Billing & Licensing API (optional Stripe Checkout backed by process.env.STRIPE_SECRET_KEY)
-let cachedFirebaseApiKey: string | null = null;
-function getFirebaseApiKey(): string | null {
-  if (cachedFirebaseApiKey) return cachedFirebaseApiKey;
+interface FirebaseAppletConfig {
+  apiKey?: string;
+  projectId?: string;
+  firestoreDatabaseId?: string;
+}
+
+let cachedFirebaseConfig: FirebaseAppletConfig | null = null;
+function getFirebaseAppletConfig(): FirebaseAppletConfig {
+  if (cachedFirebaseConfig) return cachedFirebaseConfig;
   try {
     if (fs.existsSync(FIREBASE_CONFIG_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(FIREBASE_CONFIG_FILE, 'utf-8'));
-      if (parsed && typeof parsed.apiKey === 'string' && parsed.apiKey) {
-        cachedFirebaseApiKey = parsed.apiKey;
-        return cachedFirebaseApiKey;
+      const parsed = JSON.parse(fs.readFileSync(FIREBASE_CONFIG_FILE, 'utf-8')) as FirebaseAppletConfig;
+      if (parsed && typeof parsed === 'object') {
+        cachedFirebaseConfig = parsed;
+        return cachedFirebaseConfig;
       }
     }
   } catch {}
-  return process.env.FIREBASE_API_KEY || null;
+  return { apiKey: process.env.FIREBASE_API_KEY || '' };
+}
+
+function getFirebaseApiKey(): string | null {
+  const cfg = getFirebaseAppletConfig();
+  return cfg.apiKey || process.env.FIREBASE_API_KEY || null;
+}
+
+const SUPER_ADMIN_EMAILS = new Set(['brent.nevills@gmail.com', 'brentnevills@gmail.com']);
+
+function decodeFirestoreValue(val: any): any {
+  if (!val || typeof val !== 'object') return undefined;
+  if ('stringValue' in val) return String(val.stringValue);
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('nullValue' in val) return null;
+  if ('mapValue' in val && val.mapValue?.fields) {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(val.mapValue.fields)) {
+      out[k] = decodeFirestoreValue(v);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+async function fetchFirestoreDoc(
+  collectionName: string,
+  docId: string,
+  idToken?: string
+): Promise<Record<string, any> | null> {
+  const cfg = getFirebaseAppletConfig();
+  if (!cfg.projectId || !cfg.firestoreDatabaseId || !docId) return null;
+  const safePath = `${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`;
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    cfg.projectId
+  )}/databases/${encodeURIComponent(cfg.firestoreDatabaseId)}/documents/${safePath}`;
+
+  try {
+    const headers: Record<string, string> = {};
+    if (idToken) {
+      headers.Authorization = `Bearer ${idToken}`;
+    }
+    const resp = await fetch(url, { method: 'GET', headers });
+    if (!resp.ok) return null;
+    const raw = (await resp.json()) as { fields?: Record<string, any> };
+    if (!raw?.fields) return null;
+    const decoded: Record<string, any> = {};
+    for (const [k, v] of Object.entries(raw.fields)) {
+      decoded[k] = decodeFirestoreValue(v);
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
 }
 
 async function verifyFirebaseBearerToken(
   req: Request
-): Promise<{ uid: string; email: string; emailVerified: boolean } | null> {
+): Promise<{ uid: string; email: string; emailVerified: boolean; idToken: string } | null> {
   const authHeader = req.headers.authorization || '';
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
   const idToken = match ? match[1].trim() : '';
@@ -201,6 +262,7 @@ async function verifyFirebaseBearerToken(
       uid: u.localId,
       email: u.email.toLowerCase(),
       emailVerified: Boolean(u.emailVerified),
+      idToken,
     };
   } catch {
     return null;
@@ -252,7 +314,7 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
   const stripeKey = process.env.STRIPE_SECRET_KEY?.trim();
   if (!stripeKey) {
     return res.status(503).json({
-      error: 'Online card checkout is not configured yet (STRIPE_SECRET_KEY missing). Use e-Transfer or Invoice/PO submission.',
+      error: 'Online card checkout is not configured yet (STRIPE_SECRET_KEY missing). Use e-Transfer or Check submission.',
     });
   }
 
@@ -274,22 +336,13 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
     cancelUrl,
   } = req.body || {};
 
-  if (!VALID_BILLING_REQUEST_TYPES.has(String(requestType))) {
+  const cleanRequestType = String(requestType);
+  if (!VALID_BILLING_REQUEST_TYPES.has(cleanRequestType)) {
     return res.status(400).json({ error: 'Invalid billing request type.' });
   }
   const cleanLeagueName = typeof leagueName === 'string' ? leagueName.trim().slice(0, 120) : '';
   if (!cleanLeagueName) {
     return res.status(400).json({ error: 'League or organization name is required.' });
-  }
-
-  const parsedAmount = Number(amountCents);
-  if (!Number.isInteger(parsedAmount) || parsedAmount < 100 || parsedAmount > 100_000_000) {
-    return res.status(400).json({ error: 'Amount must be between $1.00 and $1,000,000.00.' });
-  }
-
-  const cleanCurrency = String(currency || 'CAD').toUpperCase();
-  if (cleanCurrency !== 'CAD' && cleanCurrency !== 'USD') {
-    return res.status(400).json({ error: 'Unsupported currency.' });
   }
 
   const cleanSuccess = isAllowedRedirectUrl(successUrl, req);
@@ -302,16 +355,99 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
     ? cleanSuccess
     : `${cleanSuccess}${cleanSuccess.includes('?') ? '&' : '?'}session_id={CHECKOUT_SESSION_ID}`;
 
-  const safeCredits = Math.max(0, Math.min(10000, Number(creditsCount) || 0));
+  let safeCredits = Math.max(0, Math.min(1000, Math.round(Number(creditsCount) || 0)));
   const cleanLeagueId = typeof leagueId === 'string' ? leagueId.trim().slice(0, 100) : '';
   const cleanLicenseCode =
     typeof licenseCode === 'string'
       ? licenseCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 64)
       : '';
+
+  // Look up authoritative pricing and code validity in Firestore server-side
+  const billingCfgDoc = await fetchFirestoreDoc('app_settings', 'billing_config', caller.idToken);
+  const defaultAnnualCents =
+    typeof billingCfgDoc?.defaultAnnualFeeCents === 'number'
+      ? billingCfgDoc.defaultAnnualFeeCents
+      : 25000;
+  const defaultPerEventCents =
+    typeof billingCfgDoc?.defaultPerTournamentFeeCents === 'number'
+      ? billingCfgDoc.defaultPerTournamentFeeCents
+      : 2500;
+  const authoritativeCurrency =
+    billingCfgDoc?.currency === 'USD'
+      ? 'USD'
+      : billingCfgDoc?.currency === 'CAD'
+      ? 'CAD'
+      : String(currency || 'CAD').toUpperCase() === 'USD'
+      ? 'USD'
+      : 'CAD';
+
+  const leagueDoc = cleanLeagueId
+    ? await fetchFirestoreDoc('leagues', cleanLeagueId, caller.idToken)
+    : null;
+
+  let authoritativeAmountCents = 0;
+
+  if (cleanRequestType === 'organizer_unlock') {
+    if (!cleanLicenseCode || cleanLicenseCode.length < 3) {
+      return res.status(400).json({ error: 'A valid licensing code is required.' });
+    }
+    const codeDoc = await fetchFirestoreDoc('license_codes', cleanLicenseCode, caller.idToken);
+    if (!codeDoc || !codeDoc.isActive) {
+      return res.status(400).json({ error: 'Licensing code not found or inactive.' });
+    }
+    const todayStr = new Date().toISOString().slice(0, 10);
+    if (typeof codeDoc.expiresAt === 'string' && codeDoc.expiresAt && codeDoc.expiresAt < todayStr) {
+      return res.status(400).json({ error: `Licensing code expired on ${codeDoc.expiresAt}.` });
+    }
+    const maxRed = Number(codeDoc.maxRedemptions || 0);
+    const usedRed = Number(codeDoc.redemptionsCount || 0);
+    if (maxRed > 0 && usedRed >= maxRed) {
+      return res.status(400).json({ error: 'Licensing code redemption limit reached.' });
+    }
+    const perUnitFeeCents =
+      typeof codeDoc.feeCents === 'number' && codeDoc.feeCents >= 0
+        ? codeDoc.feeCents
+        : defaultPerEventCents;
+    const baseCredits = Math.max(1, Number(codeDoc.creditsPerRedemption || 1));
+    const bundleQty = safeCredits > baseCredits ? Math.max(1, Math.min(25, Math.round(safeCredits / baseCredits))) : 1;
+    safeCredits = bundleQty * baseCredits;
+    authoritativeAmountCents = bundleQty * perUnitFeeCents;
+  } else if (cleanRequestType === 'new_league') {
+    safeCredits = Math.max(0, Math.min(100, safeCredits));
+    authoritativeAmountCents = defaultAnnualCents + safeCredits * defaultPerEventCents;
+  } else if (cleanRequestType === 'annual_renewal') {
+    authoritativeAmountCents =
+      leagueDoc && typeof leagueDoc.annualFeeCents === 'number'
+        ? leagueDoc.annualFeeCents
+        : defaultAnnualCents;
+  } else if (cleanRequestType === 'credit_pack') {
+    safeCredits = Math.max(1, Math.min(100, safeCredits || 1));
+    const perEventCents =
+      leagueDoc && typeof leagueDoc.perTournamentFeeCents === 'number'
+        ? leagueDoc.perTournamentFeeCents
+        : defaultPerEventCents;
+    authoritativeAmountCents = safeCredits * perEventCents;
+  } else if (cleanRequestType === 'invoice_payment') {
+    if (!leagueDoc || typeof leagueDoc.unbilledFeesCents !== 'number' || leagueDoc.unbilledFeesCents < 100) {
+      return res.status(400).json({ error: 'No payable invoice balance found for this league.' });
+    }
+    const requestedPay = Math.round(Number(amountCents) || 0);
+    authoritativeAmountCents =
+      requestedPay >= 100 && requestedPay <= leagueDoc.unbilledFeesCents
+        ? requestedPay
+        : leagueDoc.unbilledFeesCents;
+  }
+
+  if (!Number.isInteger(authoritativeAmountCents) || authoritativeAmountCents < 100 || authoritativeAmountCents > 100_000_000) {
+    return res.status(400).json({
+      error: 'Fee amount must be at least $1.00 for card checkout (use manual confirmation for $0 passes).',
+    });
+  }
+
   const lineTitle =
     typeof description === 'string' && description.trim()
       ? description.trim().slice(0, 180)
-      : `${cleanLeagueName} — ${String(requestType).replace(/_/g, ' ')}`;
+      : `${cleanLeagueName} — ${cleanRequestType.replace(/_/g, ' ')}`;
 
   try {
     const params = new URLSearchParams();
@@ -319,13 +455,13 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
     params.set('customer_email', caller.email);
     params.set('success_url', successWithSession);
     params.set('cancel_url', cleanCancel);
-    params.set('line_items[0][price_data][currency]', cleanCurrency.toLowerCase());
+    params.set('line_items[0][price_data][currency]', authoritativeCurrency.toLowerCase());
     params.set('line_items[0][price_data][product_data][name]', lineTitle);
-    params.set('line_items[0][price_data][unit_amount]', String(parsedAmount));
+    params.set('line_items[0][price_data][unit_amount]', String(authoritativeAmountCents));
     params.set('line_items[0][quantity]', '1');
     params.set('metadata[requesterUid]', caller.uid);
     params.set('metadata[requesterEmail]', caller.email);
-    params.set('metadata[requestType]', String(requestType));
+    params.set('metadata[requestType]', cleanRequestType);
     params.set('metadata[leagueId]', cleanLeagueId);
     params.set('metadata[leagueName]', cleanLeagueName);
     params.set('metadata[licenseCode]', cleanLicenseCode);
@@ -406,9 +542,10 @@ app.post('/api/billing/verify-session', async (req: Request, res: Response) => {
       });
     }
 
+    const metaUid = session.metadata?.requesterUid || '';
     const metaEmail = (session.metadata?.requesterEmail || session.customer_email || '').toLowerCase();
-    const isAdminCaller = caller.email === 'brent.nevills@gmail.com';
-    if (!isAdminCaller && metaEmail !== caller.email) {
+    const isAdminCaller = SUPER_ADMIN_EMAILS.has(caller.email);
+    if (!isAdminCaller && ((metaUid && metaUid !== caller.uid) || metaEmail !== caller.email)) {
       return res.status(403).json({ error: 'You do not have permission to inspect this checkout session.' });
     }
 
@@ -445,7 +582,7 @@ async function startServer() {
   }
 
   app.listen(Number(PORT), '0.0.0.0', () => {
-    console.log(`Tournament Hub server running on http://0.0.0.0:${PORT}`);
+    console.log(`ScoreBox server running on http://0.0.0.0:${PORT}`);
   });
 }
 

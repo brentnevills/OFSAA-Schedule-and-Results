@@ -35,9 +35,10 @@ service cloud.firestore {
       return request.auth.token.email is string ? request.auth.token.email.lower() : '';
     }
 
-    // Main Site Admin (brent.nevills@gmail.com) & Legacy Convenors
+    // Main Site Admin (brent.nevills@gmail.com / brentnevills@gmail.com) & Legacy Convenors
     function isSuperAdmin() {
-      return isSignedIn() && userEmailLower() == 'brent.nevills@gmail.com';
+      return isSignedIn() &&
+             userEmailLower() in ['brent.nevills@gmail.com', 'brentnevills@gmail.com'];
     }
 
     function isLegacyPrimaryConvenor() {
@@ -67,25 +68,27 @@ service cloud.firestore {
               exists(/databases/$(database)/documents/tournament_creators/$(userEmailLower())));
     }
 
+    // Default to licensing enforcement unless explicitly disabled in app_settings/billing_config
     function isLicensingEnforced() {
-      return exists(/databases/$(database)/documents/app_settings/billing_config) &&
+      return !exists(/databases/$(database)/documents/app_settings/billing_config) ||
              get(/databases/$(database)/documents/app_settings/billing_config).data.enforceLicensing == true;
     }
 
-    function creatorLeagueId() {
-      return get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data.leagueId;
+    function leagueHasActiveAccess(leagueData) {
+      return leagueData.licenseStatus == 'active' &&
+             (leagueData.billingModel == 'invoice' || leagueData.tournamentCredits >= 1);
     }
 
-    function hasValidCreatorLeagueLicense() {
-      return userEmailLower().size() > 0 &&
-             exists(/databases/$(database)/documents/tournament_creators/$(userEmailLower())) &&
-             ('leagueId' in get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data) &&
-             creatorLeagueId() is string &&
-             creatorLeagueId().size() > 0 &&
-             exists(/databases/$(database)/documents/leagues/$(creatorLeagueId())) &&
-             get(/databases/$(database)/documents/leagues/$(creatorLeagueId())).data.licenseStatus == 'active' &&
-             (get(/databases/$(database)/documents/leagues/$(creatorLeagueId())).data.billingModel == 'invoice' ||
-              get(/databases/$(database)/documents/leagues/$(creatorLeagueId())).data.tournamentCredits >= 1);
+    function creatorHasValidPassOrLeague(creatorData) {
+      return (('unlimitedAccess' in creatorData) && creatorData.unlimitedAccess == true) ||
+             (('tournamentCredits' in creatorData) &&
+              creatorData.tournamentCredits is int &&
+              creatorData.tournamentCredits >= 1) ||
+             (('leagueId' in creatorData) &&
+              creatorData.leagueId is string &&
+              creatorData.leagueId.size() > 0 &&
+              exists(/databases/$(database)/documents/leagues/$(creatorData.leagueId)) &&
+              leagueHasActiveAccess(get(/databases/$(database)/documents/leagues/$(creatorData.leagueId)).data));
     }
 
     function isUserInLeague(leagueId) {
@@ -99,15 +102,14 @@ service cloud.firestore {
     function hasValidOrganizerPass() {
       return userEmailLower().size() > 0 &&
              exists(/databases/$(database)/documents/tournament_creators/$(userEmailLower())) &&
-             ('paidUnlock' in get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data) &&
-             get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data.paidUnlock == true;
+             creatorHasValidPassOrLeague(get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data);
     }
 
     function canCreateTournament() {
       return isSuperAdmin() ||
              (isSignedIn() &&
               (isApprovedCreator() || isCreatorAccessOpen()) &&
-              (!isLicensingEnforced() || hasValidCreatorLeagueLicense() || hasValidOrganizerPass()));
+              (!isLicensingEnforced() || hasValidOrganizerPass()));
     }
 
     // Multi-tenant Tournament Ownership & Collaboration Helpers
@@ -139,7 +141,22 @@ service cloud.firestore {
 
     function isValidConvenorDoc(data, docId) {
       return data.keys().hasAll(['email', 'addedBy', 'addedAt']) &&
-             data.keys().hasOnly(['email', 'label', 'leagueId', 'leagueName', 'role', 'licenseCode', 'paidUnlock', 'unlockedAt', 'addedBy', 'addedAt']) &&
+             data.keys().hasOnly([
+               'email',
+               'label',
+               'leagueId',
+               'leagueName',
+               'role',
+               'licenseCode',
+               'paidUnlock',
+               'unlockedAt',
+               'tournamentCredits',
+               'tournamentsCreatedCount',
+               'unlimitedAccess',
+               'addedBy',
+               'addedAt',
+               'updatedAt'
+             ]) &&
              data.email is string &&
              data.email == docId &&
              data.email.size() <= 128 &&
@@ -150,11 +167,26 @@ service cloud.firestore {
              (!('licenseCode' in data) || (data.licenseCode is string && data.licenseCode.size() <= 64)) &&
              (!('paidUnlock' in data) || data.paidUnlock is bool) &&
              (!('unlockedAt' in data) || (data.unlockedAt is string && data.unlockedAt.size() <= 64)) &&
+             (!('tournamentCredits' in data) || (data.tournamentCredits is int && data.tournamentCredits >= 0 && data.tournamentCredits <= 10000)) &&
+             (!('tournamentsCreatedCount' in data) || (data.tournamentsCreatedCount is int && data.tournamentsCreatedCount >= 0 && data.tournamentsCreatedCount <= 100000)) &&
+             (!('unlimitedAccess' in data) || data.unlimitedAccess is bool) &&
              data.addedBy is string &&
-             data.addedBy == userEmailLower() &&
              data.addedBy.size() <= 128 &&
              data.addedAt is string &&
-             data.addedAt.size() <= 64;
+             data.addedAt.size() <= 64 &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidCreatorCreditConsume(prev, next) {
+      return next.diff(prev).affectedKeys().hasOnly(['tournamentCredits', 'tournamentsCreatedCount', 'updatedAt']) &&
+             ('tournamentCredits' in prev) &&
+             prev.tournamentCredits is int &&
+             prev.tournamentCredits >= 1 &&
+             next.tournamentCredits == prev.tournamentCredits - 1 &&
+             next.tournamentsCreatedCount is int &&
+             next.tournamentsCreatedCount == (('tournamentsCreatedCount' in prev) && prev.tournamentsCreatedCount is int ? prev.tournamentsCreatedCount + 1 : 1) &&
+             next.updatedAt is string &&
+             next.updatedAt.size() <= 64;
     }
 
     function isValidCreatorAccessDoc(data) {
@@ -424,13 +456,32 @@ service cloud.firestore {
       allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() &&
                        isValidConvenorId(creatorEmail) &&
-                       isValidConvenorDoc(incoming(), creatorEmail);
-      allow update: if isSuperAdmin() &&
+                       isValidConvenorDoc(incoming(), creatorEmail) &&
+                       incoming().addedBy == userEmailLower();
+      allow update: if isSignedIn() &&
                        isValidConvenorId(creatorEmail) &&
                        isValidConvenorDoc(incoming(), creatorEmail) &&
                        incoming().email == existing().email &&
                        incoming().addedBy == existing().addedBy &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['label', 'leagueId', 'leagueName', 'role', 'licenseCode', 'paidUnlock', 'unlockedAt', 'addedAt']);
+                       (
+                         (isSuperAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'label',
+                            'leagueId',
+                            'leagueName',
+                            'role',
+                            'licenseCode',
+                            'paidUnlock',
+                            'unlockedAt',
+                            'tournamentCredits',
+                            'tournamentsCreatedCount',
+                            'unlimitedAccess',
+                            'addedAt',
+                            'updatedAt'
+                          ])) ||
+                         (userEmailLower() == creatorEmail &&
+                          isValidCreatorCreditConsume(existing(), incoming()))
+                       );
       allow delete: if isSuperAdmin() && isValidConvenorId(creatorEmail);
     }
 
@@ -484,7 +535,10 @@ service cloud.firestore {
                        (isSuperAdmin() ||
                         (incoming().creatorEmail == userEmailLower() &&
                          incoming().entryType == 'tournament_fee' &&
-                         incoming().status in ['unpaid', 'credited']));
+                         incoming().status in ['unpaid', 'credited'] &&
+                         incoming().amountCents >= 0 &&
+                         ('tournamentId' in incoming()) &&
+                         isValidId(incoming().tournamentId)));
       allow update: if isSuperAdmin() &&
                        isValidId(entryId) &&
                        isValidBillingLedgerDoc(incoming(), entryId) &&
@@ -505,7 +559,13 @@ service cloud.firestore {
                        isValidBillingRequestDoc(incoming(), requestId) &&
                        incoming().requesterUid == request.auth.uid &&
                        incoming().requesterEmail == userEmailLower() &&
-                       incoming().status == 'pending';
+                       incoming().status == 'pending' &&
+                       !('resolvedAt' in incoming()) &&
+                       !('resolvedBy' in incoming()) &&
+                       (incoming().requestType != 'organizer_unlock' ||
+                        (('licenseCode' in incoming()) &&
+                         incoming().licenseCode is string &&
+                         incoming().licenseCode.size() >= 3));
       allow update: if isSuperAdmin() &&
                        isValidId(requestId) &&
                        isValidBillingRequestDoc(incoming(), requestId) &&
@@ -526,7 +586,8 @@ service cloud.firestore {
                       resource.data.addedBy == 'brentnevills@gmail.com');
       allow create: if isLegacyPrimaryConvenor() &&
                        isValidConvenorId(convenorEmail) &&
-                       isValidConvenorDoc(incoming(), convenorEmail);
+                       isValidConvenorDoc(incoming(), convenorEmail) &&
+                       incoming().addedBy == userEmailLower();
       allow update: if isLegacyPrimaryConvenor() &&
                        isValidConvenorId(convenorEmail) &&
                        isValidConvenorDoc(incoming(), convenorEmail) &&

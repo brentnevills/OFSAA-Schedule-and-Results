@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_BILLING_CONFIG,
   DEFAULT_SITE_DEFAULTS,
@@ -95,6 +95,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
     saveLeague,
     renewLeagueAnnualLicense,
     grantLeagueCredits,
+    grantCreatorCredits,
     deleteLeague,
     updateApprovedCreatorLeague,
     billingLedger,
@@ -109,12 +110,15 @@ export const SiteAdminSettingsPage: React.FC = () => {
   } = useTournament();
 
   const [activeSection, setActiveSection] = useState<AdminSettingsSection>('creators');
+  const codeFormRef = useRef<HTMLFormElement | null>(null);
 
   // Creator Access & Allowlist state
   const [newCreatorEmail, setNewCreatorEmail] = useState('');
   const [newCreatorLabel, setNewCreatorLabel] = useState('');
   const [newCreatorLeagueId, setNewCreatorLeagueId] = useState('');
   const [newCreatorRole, setNewCreatorRole] = useState<'organizer' | 'league_admin'>('organizer');
+  const [newCreatorAllowance, setNewCreatorAllowance] = useState<'1' | '5' | '10' | 'unlimited'>('1');
+  const [busyCreatorEmail, setBusyCreatorEmail] = useState<string | null>(null);
   const [creatorSearch, setCreatorSearch] = useState('');
   const [isUpdatingPolicy, setIsUpdatingPolicy] = useState(false);
   const [isAddingCreator, setIsAddingCreator] = useState(false);
@@ -195,6 +199,8 @@ export const SiteAdminSettingsPage: React.FC = () => {
   const [codeFeeDollars, setCodeFeeDollars] = useState<string>(() =>
     (billingConfig.defaultPerTournamentFeeCents / 100).toFixed(2)
   );
+  const [codeFeeCustomEdited, setCodeFeeCustomEdited] = useState<boolean>(false);
+  const [codeCreditsPerUse, setCodeCreditsPerUse] = useState<number>(1);
   const [codeLeagueId, setCodeLeagueId] = useState<string>('');
   const [codeMaxRedemptions, setCodeMaxRedemptions] = useState<number>(0);
   const [codeExpiresAt, setCodeExpiresAt] = useState<string>('');
@@ -204,8 +210,10 @@ export const SiteAdminSettingsPage: React.FC = () => {
   const [busyCodeId, setBusyCodeId] = useState<string | null>(null);
 
   useEffect(() => {
-    setCodeFeeDollars((billingConfig.defaultPerTournamentFeeCents / 100).toFixed(2));
-  }, [billingConfig.defaultPerTournamentFeeCents]);
+    if (!codeFeeCustomEdited) {
+      setCodeFeeDollars((billingConfig.defaultPerTournamentFeeCents / 100).toFixed(2));
+    }
+  }, [billingConfig.defaultPerTournamentFeeCents, codeFeeCustomEdited]);
 
   // Platform Defaults form state
   const [defaultsDraft, setDefaultsDraft] = useState<Omit<SiteDefaultsSettings, 'updatedAt'>>({
@@ -319,23 +327,52 @@ export const SiteAdminSettingsPage: React.FC = () => {
     setCreatorMsg(null);
     setIsAddingCreator(true);
     const chosenLeague = leagues.find((l) => l.id === newCreatorLeagueId);
+    const isUnlimited = newCreatorAllowance === 'unlimited';
+    const creditGrant = isUnlimited ? 0 : Math.max(1, Number(newCreatorAllowance) || 1);
     const res = await addApprovedCreator(newCreatorEmail, newCreatorLabel, {
       leagueId: chosenLeague?.id || '',
       leagueName: chosenLeague?.name || '',
       role: chosenLeague ? newCreatorRole : undefined,
+      unlimitedAccess: isUnlimited,
+      tournamentCredits: creditGrant,
     });
     setIsAddingCreator(false);
     if (res.ok) {
       setCreatorMsg({
         text: `Approved ${newCreatorEmail.trim().toLowerCase()}${
           chosenLeague ? ` (${chosenLeague.shortCode})` : ''
-        } to create tournaments.`,
+        } with ${isUnlimited ? 'unlimited access' : `${creditGrant} tournament credit${creditGrant === 1 ? '' : 's'}`}.`,
       });
       setNewCreatorEmail('');
       setNewCreatorLabel('');
       setNewCreatorLeagueId('');
+      setNewCreatorAllowance('1');
     } else {
       setCreatorMsg({ text: res.error || 'Could not add approved creator.', error: true });
+    }
+  };
+
+  const handleCreatorCreditAction = async (
+    email: string,
+    creditsDelta: number,
+    options?: { unlimitedAccess?: boolean }
+  ) => {
+    setCreatorMsg(null);
+    setBusyCreatorEmail(email);
+    const res = await grantCreatorCredits(email, creditsDelta, options);
+    setBusyCreatorEmail(null);
+    if (res.ok) {
+      if (options?.unlimitedAccess !== undefined) {
+        setCreatorMsg({
+          text: options.unlimitedAccess
+            ? `Granted unlimited tournament creation to ${email}.`
+            : `Switched ${email} to metered tournament credits.`,
+        });
+      } else {
+        setCreatorMsg({ text: `Added +${creditsDelta} tournament credit to ${email}.` });
+      }
+    } else {
+      setCreatorMsg({ text: res.error || 'Could not update organizer credits.', error: true });
     }
   };
 
@@ -557,19 +594,33 @@ export const SiteAdminSettingsPage: React.FC = () => {
     }
   };
 
+  const handleIssueCodeForLeague = (l: LeagueOrganization) => {
+    const yr = new Date().getFullYear();
+    const cleanShort = l.shortCode.toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'LEAGUE';
+    setCodeValue(`${cleanShort}-${yr}`);
+    setCodeLabel(`${l.shortCode} Organizer Per-Tournament Pass`);
+    setCodeLeagueId(l.id);
+    setCodeFeeDollars((l.perTournamentFeeCents / 100).toFixed(2));
+    setCodeFeeCustomEdited(false);
+    setCodeCreditsPerUse(1);
+    setBillingMsg(null);
+    codeFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
   const handleSaveLicenseCodeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBillingMsg(null);
     setIsSavingCode(true);
     const selectedLeague = leagues.find((l) => l.id === codeLeagueId);
     const feeCents = Math.max(0, Math.round((parseFloat(codeFeeDollars) || 0) * 100));
+    const creditsPerRedemption = Math.max(1, Math.min(100, Math.round(Number(codeCreditsPerUse) || 1)));
     const res = await saveLicenseCode({
       code: codeValue,
       label: codeLabel,
       leagueId: selectedLeague?.id || '',
       leagueName: selectedLeague?.name || '',
       feeCents,
-      creditsPerRedemption: 1,
+      creditsPerRedemption,
       maxRedemptions: Math.max(0, Math.round(Number(codeMaxRedemptions) || 0)),
       expiresAt: codeExpiresAt,
       isActive: true,
@@ -580,13 +631,15 @@ export const SiteAdminSettingsPage: React.FC = () => {
         text: `Saved licensing code "${res.licenseCode.code}" (${formatCurrencyCents(
           res.licenseCode.feeCents,
           billingConfig.currency
-        )} organizer fee).`,
+        )} organizer fee · grants ${creditsPerRedemption} tournament${creditsPerRedemption === 1 ? '' : 's'}).`,
       });
       setCodeValue('');
       setCodeLabel('');
       setCodeLeagueId('');
       setCodeMaxRedemptions(0);
       setCodeExpiresAt('');
+      setCodeCreditsPerUse(1);
+      setCodeFeeCustomEdited(false);
       setCodeFeeDollars((billingConfig.defaultPerTournamentFeeCents / 100).toFixed(2));
     } else {
       setBillingMsg({ text: res.error || 'Could not save licensing code.', error: true });
@@ -781,7 +834,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0b2341] hover:bg-[#07172b] text-white text-xs font-bold transition-colors"
           >
             <ArrowLeft className="w-4 h-4 text-sky-400" />
-            <span>Back to Tournament Hub</span>
+            <span>Back to ScoreBox</span>
           </button>
         </div>
       </div>
@@ -800,7 +853,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
               className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold flex items-center gap-1.5 transition-colors shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5 text-sky-400" />
-              <span className="hidden sm:inline">Tournament Hub</span>
+              <span className="hidden sm:inline">ScoreBox</span>
               <span className="sm:hidden">Hub</span>
             </button>
 
@@ -848,7 +901,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
               Main Site Administrator Settings
             </h1>
             <p className="text-sm text-slate-600 max-w-2xl">
-              Signed in as <strong className="text-slate-900">{userDisplayName || userEmail}</strong> ({MAIN_SITE_ADMIN_EMAIL}). Control tournament creation permissions, site-wide defaults, and hosted events.
+              Signed in as <strong className="text-slate-900">{userDisplayName || userEmail}</strong> ({userEmail || MAIN_SITE_ADMIN_EMAIL}). Control tournament creation permissions, annual league licenses, organizer per-tournament fees, and hosted events.
             </p>
           </div>
 
@@ -1056,6 +1109,25 @@ export const SiteAdminSettingsPage: React.FC = () => {
                       </select>
                     </div>
                   </div>
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">
+                      Tournament Creation Allowance
+                    </label>
+                    <select
+                      value={newCreatorAllowance}
+                      onChange={(e) =>
+                        setNewCreatorAllowance(
+                          e.target.value as '1' | '5' | '10' | 'unlimited'
+                        )
+                      }
+                      className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    >
+                      <option value="1">1 Tournament Credit</option>
+                      <option value="5">5 Tournament Credits</option>
+                      <option value="10">10 Tournament Credits</option>
+                      <option value="unlimited">Unlimited Access (Comp / Staff)</option>
+                    </select>
+                  </div>
                 </div>
 
                 <button
@@ -1101,10 +1173,10 @@ export const SiteAdminSettingsPage: React.FC = () => {
                   <div className="px-4 py-3 bg-sky-50/60 flex items-center justify-between gap-3 text-xs">
                     <div className="min-w-0">
                       <div className="font-bold text-[#0b2341] truncate">
-                        {MAIN_SITE_ADMIN_EMAIL}
+                        {userEmail || MAIN_SITE_ADMIN_EMAIL}
                       </div>
                       <div className="text-[11px] text-sky-800">
-                        Main Site Administrator · Permanent Creation &amp; Admin Privileges
+                        Main Site Administrator · Permanent Creation &amp; Billing Privileges
                       </div>
                     </div>
                     <span className="px-2.5 py-1 rounded-lg bg-[#0b2341] text-white text-[10px] font-bold uppercase tracking-wider shrink-0">
@@ -1119,76 +1191,123 @@ export const SiteAdminSettingsPage: React.FC = () => {
                         : 'No approved creators match your filter.'}
                     </div>
                   ) : (
-                    filteredCreators.map((c) => (
-                      <div
-                        key={c.email}
-                        className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                      >
-                        <div className="min-w-0 space-y-1">
-                          <div className="font-semibold text-slate-900 truncate">{c.email}</div>
-                          <div className="text-[11px] text-slate-500 truncate">
-                            {[
-                              c.label || 'Approved Organizer',
-                              c.leagueName ? `League: ${c.leagueName}` : '',
-                              c.addedAt ? `Added ${c.addedAt.slice(0, 10)}` : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {leagues.length > 0 && (
-                            <select
-                              aria-label={`League assignment for ${c.email}`}
-                              value={c.leagueId || ''}
-                              onChange={(e) =>
-                                handleCreatorLeagueAssign(
-                                  c.email,
-                                  e.target.value,
-                                  c.role || 'organizer'
-                                )
-                              }
-                              className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-800 max-w-[160px]"
-                            >
-                              <option value="">No League</option>
-                              {leagues.map((l) => (
-                                <option key={l.id} value={l.id}>
-                                  {l.shortCode}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-
-                          {confirmRevokeEmail === c.email ? (
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleRevokeCreator(c.email)}
-                                className="px-2.5 py-1 text-[11px] font-bold bg-rose-600 text-white rounded-lg hover:bg-rose-700"
-                              >
-                                Confirm
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmRevokeEmail(null)}
-                                className="px-2 py-1 text-[11px] font-medium text-slate-600 hover:text-slate-900"
-                              >
-                                Keep
-                              </button>
+                    filteredCreators.map((c) => {
+                      const credits = c.tournamentCredits || 0;
+                      const isRowBusy = busyCreatorEmail === c.email;
+                      return (
+                        <div
+                          key={c.email}
+                          className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-slate-900 truncate">
+                                {c.email}
+                              </span>
+                              {c.unlimitedAccess ? (
+                                <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase">
+                                  Unlimited
+                                </span>
+                              ) : credits >= 1 ? (
+                                <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-bold uppercase tabular-nums">
+                                  {credits} Credit{credits === 1 ? '' : 's'} Left
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold uppercase">
+                                  0 Credits · Renewal Needed
+                                </span>
+                              )}
                             </div>
-                          ) : (
+                            <div className="text-[11px] text-slate-500 truncate">
+                              {[
+                                c.label || 'Approved Organizer',
+                                c.leagueName ? `League: ${c.leagueName}` : '',
+                                c.licenseCode ? `Code: ${c.licenseCode}` : '',
+                                c.tournamentsCreatedCount
+                                  ? `${c.tournamentsCreatedCount} created`
+                                  : '',
+                                c.addedAt ? `Added ${c.addedAt.slice(0, 10)}` : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                             <button
                               type="button"
-                              onClick={() => setConfirmRevokeEmail(c.email)}
-                              className="px-2.5 py-1 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg shrink-0"
+                              disabled={isRowBusy}
+                              onClick={() => handleCreatorCreditAction(c.email, 1)}
+                              className="px-2 py-1 text-[11px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg disabled:opacity-50"
+                              title="Add 1 paid tournament creation credit"
                             >
-                              Revoke
+                              +1 Credit
                             </button>
-                          )}
+                            <button
+                              type="button"
+                              disabled={isRowBusy}
+                              onClick={() =>
+                                handleCreatorCreditAction(c.email, 0, {
+                                  unlimitedAccess: !c.unlimitedAccess,
+                                })
+                              }
+                              className="px-2 py-1 text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg disabled:opacity-50"
+                            >
+                              {c.unlimitedAccess ? 'Set Metered' : 'Unlimited'}
+                            </button>
+
+                            {leagues.length > 0 && (
+                              <select
+                                aria-label={`League assignment for ${c.email}`}
+                                value={c.leagueId || ''}
+                                onChange={(e) =>
+                                  handleCreatorLeagueAssign(
+                                    c.email,
+                                    e.target.value,
+                                    c.role || 'organizer'
+                                  )
+                                }
+                                className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-800 max-w-[140px]"
+                              >
+                                <option value="">No League</option>
+                                {leagues.map((l) => (
+                                  <option key={l.id} value={l.id}>
+                                    {l.shortCode}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+
+                            {confirmRevokeEmail === c.email ? (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRevokeCreator(c.email)}
+                                  className="px-2.5 py-1 text-[11px] font-bold bg-rose-600 text-white rounded-lg hover:bg-rose-700"
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRevokeEmail(null)}
+                                  className="px-2 py-1 text-[11px] font-medium text-slate-600 hover:text-slate-900"
+                                >
+                                  Keep
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRevokeEmail(c.email)}
+                                className="px-2.5 py-1 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg shrink-0"
+                              >
+                                Revoke
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>
@@ -1199,6 +1318,27 @@ export const SiteAdminSettingsPage: React.FC = () => {
         {/* SECTION 2: LEAGUES & FEE BILLING */}
         {activeSection === 'billing' && (
           <div className="space-y-6">
+            {/* Platform Hosting & Two-Tier Fee Callout */}
+            <section className="bg-sky-50/80 border border-sky-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
+              <div className="space-y-1">
+                <div className="font-display text-sm font-bold text-[#0b2341]">
+                  Two-Tier Fee Model · Firebase Charges Covered by Site Owner
+                </div>
+                <p className="text-slate-700 leading-relaxed max-w-3xl">
+                  <strong>1) Annual League License</strong> (e.g. OFSAA, OVA) covers the organization for the year.{' '}
+                  <strong>2) Default Per-Tournament Fee</strong> applies when organizers verify an active licensing code and pay to unlock tournament creation credits (1 credit per tournament). All Firebase hosting and database charges remain on your owner project.
+                </p>
+              </div>
+              <div className="shrink-0 bg-white border border-sky-200 rounded-xl px-4 py-2.5 text-right">
+                <div className="text-[10px] font-bold uppercase text-slate-500">Default Schedule</div>
+                <div className="font-mono font-bold text-slate-900 mt-0.5">
+                  {formatCurrencyCents(billingConfig.defaultAnnualFeeCents, billingConfig.currency)}/yr
+                  {' · '}
+                  {formatCurrencyCents(billingConfig.defaultPerTournamentFeeCents, billingConfig.currency)}/event
+                </div>
+              </div>
+            </section>
+
             {/* Revenue & Licensing KPI Strip */}
             <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-1">
@@ -1214,8 +1354,8 @@ export const SiteAdminSettingsPage: React.FC = () => {
                 </div>
                 <div className="text-[11px] text-slate-500">
                   {billingConfig.enforceLicensing
-                    ? 'License gating enforced on creation'
-                    : 'Usage tracking mode (unblocked)'}
+                    ? 'Per-tournament credits & league licenses enforced'
+                    : 'One-time code unlock mode active'}
                 </div>
               </div>
 
@@ -1256,7 +1396,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
                 <div className="text-[11px] text-slate-500">
                   {stripeEnabled
                     ? 'Stripe online card checkout active'
-                    : 'PO, Cheque & e-Transfer workflow'}
+                    : 'Cheque & e-Transfer workflow'}
                 </div>
               </div>
             </section>
@@ -1281,22 +1421,11 @@ export const SiteAdminSettingsPage: React.FC = () => {
                     Default Organizer Fee &amp; Licensing Schedule
                   </h2>
                   <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                    Firebase hosting charges stay on your admin account. Set the default organizer fee required alongside a licensing code to unlock tournament creation.
+                    Firebase hosting charges stay on your admin account. Set the annual league licensing fee and default per-tournament organizer fee.
                   </p>
                 </div>
 
                 <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200 shrink-0 self-start">
-                  <button
-                    type="button"
-                    onClick={() => setEnforceLicensing(false)}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
-                      !enforceLicensing
-                        ? 'bg-[#0b2341] text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Code + Fee Unlock Mode
-                  </button>
                   <button
                     type="button"
                     onClick={() => setEnforceLicensing(true)}
@@ -1306,7 +1435,18 @@ export const SiteAdminSettingsPage: React.FC = () => {
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Require League Credits / Pass
+                    Per-Tournament Credits &amp; League Licenses
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEnforceLicensing(false)}
+                    className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
+                      !enforceLicensing
+                        ? 'bg-[#0b2341] text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    One-Time Code + Fee Unlock
                   </button>
                 </div>
               </div>
@@ -1365,7 +1505,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
                         onChange={(e) => setAllowPayAsYouGoInvoicing(e.target.checked)}
                         className="rounded border-slate-300 text-[#0b2341] focus:ring-sky-500"
                       />
-                      <span>Allow PO / e-Transfer Reference</span>
+                      <span>Allow Cheque / e-Transfer Reference</span>
                     </label>
                   </div>
                 </div>
@@ -1379,7 +1519,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
                     maxLength={500}
                     value={paymentInstructions}
                     onChange={(e) => setPaymentInstructions(e.target.value)}
-                    placeholder="e.g. Send Interac e-Transfer to brent.nevills@gmail.com or enter your School Board PO #..."
+                    placeholder="e.g. Send Interac e-Transfer to brent.nevills@gmail.com or email brent.nevills@gmail.com for the cheque mailing address..."
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white"
                   />
                 </div>
@@ -1421,6 +1561,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                 <form
+                  ref={codeFormRef}
                   onSubmit={handleSaveLicenseCodeSubmit}
                   className="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-3.5 text-xs"
                 >
@@ -1469,10 +1610,10 @@ export const SiteAdminSettingsPage: React.FC = () => {
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-3 gap-2.5">
                     <div>
                       <label className="font-semibold text-slate-700 block mb-1">
-                        Organizer Fee ($)
+                        Per-Pass Fee ($)
                       </label>
                       <input
                         type="number"
@@ -1480,13 +1621,32 @@ export const SiteAdminSettingsPage: React.FC = () => {
                         min="0"
                         required
                         value={codeFeeDollars}
-                        onChange={(e) => setCodeFeeDollars(e.target.value)}
+                        onChange={(e) => {
+                          setCodeFeeCustomEdited(true);
+                          setCodeFeeDollars(e.target.value);
+                        }}
                         className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 font-mono text-slate-900"
                       />
                     </div>
                     <div>
                       <label className="font-semibold text-slate-700 block mb-1">
-                        Max Uses (0 = ∞)
+                        Credits / Use
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="100"
+                        required
+                        value={codeCreditsPerUse}
+                        onChange={(e) =>
+                          setCodeCreditsPerUse(Math.max(1, Math.min(100, Number(e.target.value) || 1)))
+                        }
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 font-mono text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">
+                        Max Uses (0=∞)
                       </label>
                       <input
                         type="number"
@@ -1506,7 +1666,17 @@ export const SiteAdminSettingsPage: React.FC = () => {
                       </label>
                       <select
                         value={codeLeagueId}
-                        onChange={(e) => setCodeLeagueId(e.target.value)}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setCodeLeagueId(nextId);
+                          if (!codeFeeCustomEdited) {
+                            const matched = leagues.find((l) => l.id === nextId);
+                            const cents = matched
+                              ? matched.perTournamentFeeCents
+                              : billingConfig.defaultPerTournamentFeeCents;
+                            setCodeFeeDollars((cents / 100).toFixed(2));
+                          }
+                        }}
                         className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-slate-900"
                       >
                         <option value="">Independent Organizer</option>
@@ -1682,7 +1852,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
                       Organizer Access Unlocks &amp; Billing Queue ({billingMetrics.pendingRequests.length} Pending)
                     </h2>
                     <p className="text-xs text-slate-600 mt-0.5">
-                      Confirm e-Transfer, School Board PO, or Stripe fee payments to automatically grant tournament creation access.
+                      Confirm e-Transfer, Cheque, or Stripe fee payments to automatically grant tournament creation access.
                     </p>
                   </div>
                   <button
@@ -2030,7 +2200,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
                       maxLength={500}
                       value={leagueNotes}
                       onChange={(e) => setLeagueNotes(e.target.value)}
-                      placeholder="PO # or renewal contact details"
+                      placeholder="Cheque # or renewal contact details"
                       className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-900"
                     />
                   </div>
@@ -2177,6 +2347,14 @@ export const SiteAdminSettingsPage: React.FC = () => {
                           <div className="flex flex-wrap items-center gap-2 pt-1">
                             <button
                               type="button"
+                              onClick={() => handleIssueCodeForLeague(l)}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#0b2341] hover:bg-[#07172b] text-white font-bold flex items-center gap-1"
+                            >
+                              <KeyRound className="w-3 h-3 text-sky-400" />
+                              <span>Issue Code</span>
+                            </button>
+                            <button
+                              type="button"
                               disabled={isBusy}
                               onClick={() => handleRenewLeague(l)}
                               className="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 font-bold flex items-center gap-1 disabled:opacity-50"
@@ -2308,20 +2486,19 @@ export const SiteAdminSettingsPage: React.FC = () => {
                       className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2"
                     >
                       <option value="etransfer">e-Transfer</option>
-                      <option value="invoice_po">Invoice / PO</option>
                       <option value="manual">Cheque / Manual</option>
                     </select>
                   </div>
                   <div className="sm:col-span-3">
                     <label className="font-semibold text-slate-700 block mb-1">
-                      Reference / PO #
+                      Reference / Cheque #
                     </label>
                     <input
                       type="text"
                       maxLength={240}
                       value={manualPayNote}
                       onChange={(e) => setManualPayNote(e.target.value)}
-                      placeholder="e.g. PO-2026-104"
+                      placeholder="e.g. Cheque #1042"
                       className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2"
                     />
                   </div>

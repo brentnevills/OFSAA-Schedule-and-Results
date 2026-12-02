@@ -122,7 +122,7 @@ function TournamentApp() {
             Tournament Not Found
           </h1>
           <p className="text-sm text-slate-600 leading-relaxed">
-            This tournament link may have expired or been deleted by its organizer. Return to Tournament Hub to create a new event or browse your saved tournaments.
+            This tournament link may have expired or been deleted by its organizer. Return to ScoreBox to create a new event or browse your saved tournaments.
           </p>
           <button
             type="button"
@@ -130,7 +130,7 @@ function TournamentApp() {
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0b2341] hover:bg-[#07172b] text-white text-xs font-bold transition-colors"
           >
             <Home className="w-4 h-4 text-sky-400" />
-            <span>Return to Tournament Hub</span>
+            <span>Return to ScoreBox</span>
           </button>
         </div>
       </div>
