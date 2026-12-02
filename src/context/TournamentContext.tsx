@@ -59,8 +59,21 @@ import {
   query,
   setDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  BillingConfigSettings,
+  BillingLedgerEntry,
+  BillingLedgerStatus,
+  BillingPaymentMethod,
+  BillingRequest,
+  BillingRequestPaymentMethod,
+  BillingRequestType,
+  LeagueOrganization,
+  LicenseCode,
+  formatCurrencyCents,
+} from '../types/billing';
 
 export interface CoConvenor {
   email: string;
@@ -72,12 +85,29 @@ export interface CoConvenor {
 export interface ApprovedCreator {
   email: string;
   label?: string;
+  leagueId?: string;
+  leagueName?: string;
+  role?: 'league_admin' | 'organizer';
+  licenseCode?: string;
+  paidUnlock?: boolean;
+  unlockedAt?: string;
   addedBy: string;
   addedAt: string;
 }
 
 export type CreatorAccessMode = 'allowlist' | 'open';
 export type HomeViewMode = 'hub' | 'site-admin';
+
+export const DEFAULT_BILLING_CONFIG: BillingConfigSettings = {
+  defaultAnnualFeeCents: 25000,
+  defaultPerTournamentFeeCents: 2500,
+  currency: 'CAD',
+  enforceLicensing: false,
+  allowPayAsYouGoInvoicing: true,
+  paymentInstructions:
+    'Interac e-Transfer or School Board PO/Cheque payable to Tournament Hub. Include your League Name & request reference, or pay online by card if enabled.',
+  updatedAt: '',
+};
 
 export interface SiteDefaultsSettings {
   hubTitle: string;
@@ -145,10 +175,20 @@ interface TournamentContextType {
   isPrimaryAdmin: boolean;
   isSuperAdmin: boolean;
   canCreateTournament: boolean;
+  licenseBlockReason: string | null;
   creatorAccessMode: CreatorAccessMode;
   approvedCreators: ApprovedCreator[];
   creatorControlError: string | null;
   siteDefaults: SiteDefaultsSettings;
+  billingConfig: BillingConfigSettings;
+  billingControlError: string | null;
+  leagues: LeagueOrganization[];
+  myLeague: LeagueOrganization | null;
+  myCreatorRecord: ApprovedCreator | null;
+  licenseCodes: LicenseCode[];
+  billingLedger: BillingLedgerEntry[];
+  billingRequests: BillingRequest[];
+  stripeEnabled: boolean;
   authReady: boolean;
   userEmail: string | null;
   userDisplayName: string | null;
@@ -167,8 +207,116 @@ interface TournamentContextType {
   saveSiteDefaults: (
     next: Omit<SiteDefaultsSettings, 'updatedAt'>
   ) => Promise<{ ok: boolean; error?: string }>;
-  addApprovedCreator: (email: string, label?: string) => Promise<{ ok: boolean; error?: string }>;
+  saveBillingConfig: (
+    next: Omit<BillingConfigSettings, 'updatedAt'>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  addApprovedCreator: (
+    email: string,
+    label?: string,
+    options?: { leagueId?: string; leagueName?: string; role?: 'league_admin' | 'organizer' }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  updateApprovedCreatorLeague: (
+    email: string,
+    options: { label?: string; leagueId?: string; leagueName?: string; role?: 'league_admin' | 'organizer' }
+  ) => Promise<{ ok: boolean; error?: string }>;
   removeApprovedCreator: (email: string) => Promise<{ ok: boolean; error?: string }>;
+  validateLicenseCode: (
+    rawCode: string
+  ) => Promise<{ ok: boolean; licenseCode?: LicenseCode; error?: string }>;
+  saveLicenseCode: (input: {
+    code: string;
+    label: string;
+    leagueId?: string;
+    leagueName?: string;
+    feeCents?: number;
+    creditsPerRedemption?: number;
+    maxRedemptions?: number;
+    expiresAt?: string;
+    isActive?: boolean;
+  }) => Promise<{ ok: boolean; licenseCode?: LicenseCode; error?: string }>;
+  toggleLicenseCodeActive: (code: string, isActive: boolean) => Promise<{ ok: boolean; error?: string }>;
+  deleteLicenseCode: (code: string) => Promise<{ ok: boolean; error?: string }>;
+  saveLeague: (
+    input: Partial<LeagueOrganization> & {
+      id?: string;
+      name: string;
+      shortCode: string;
+      contactEmail: string;
+    }
+  ) => Promise<{ ok: boolean; league?: LeagueOrganization; error?: string }>;
+  renewLeagueAnnualLicense: (
+    leagueId: string,
+    options?: {
+      amountCents?: number;
+      paymentMethod?: BillingPaymentMethod;
+      referenceNote?: string;
+      markPaid?: boolean;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  grantLeagueCredits: (
+    leagueId: string,
+    creditsToAdd: number,
+    options?: {
+      amountCents?: number;
+      paymentMethod?: BillingPaymentMethod;
+      referenceNote?: string;
+      markPaid?: boolean;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteLeague: (leagueId: string) => Promise<{ ok: boolean; error?: string }>;
+  recordManualLedgerPayment: (input: {
+    leagueId: string;
+    entryType: BillingLedgerEntry['entryType'];
+    description: string;
+    amountCents: number;
+    creditsDelta?: number;
+    paymentMethod: BillingPaymentMethod;
+    status: BillingLedgerStatus;
+    referenceNote?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  updateLedgerEntryStatus: (
+    entryId: string,
+    status: BillingLedgerStatus,
+    paymentMethod?: BillingPaymentMethod,
+    referenceNote?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  submitBillingRequest: (input: {
+    requestType: BillingRequestType;
+    leagueId?: string;
+    leagueName: string;
+    licenseCode?: string;
+    creditsRequested: number;
+    amountCents: number;
+    paymentMethod: BillingRequestPaymentMethod;
+    referenceNote?: string;
+    stripeSessionId?: string;
+  }) => Promise<{ ok: boolean; request?: BillingRequest; error?: string }>;
+  resolveBillingRequest: (
+    requestId: string,
+    decision: 'approved' | 'rejected',
+    options?: {
+      paymentMethod?: BillingPaymentMethod;
+      referenceNote?: string;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  startStripeCheckout: (input: {
+    requestType: BillingRequestType;
+    leagueId?: string;
+    leagueName: string;
+    licenseCode?: string;
+    creditsCount: number;
+    amountCents: number;
+    description?: string;
+  }) => Promise<{ ok: boolean; url?: string; error?: string }>;
+  verifyStripeSession: (sessionId: string) => Promise<{
+    ok: boolean;
+    paid?: boolean;
+    recorded?: boolean;
+    amountTotal?: number;
+    currency?: string;
+    metadata?: Record<string, string>;
+    error?: string;
+  }>;
   addCoConvenor: (email: string, label?: string) => Promise<{ ok: boolean; error?: string }>;
   removeCoConvenor: (email: string) => Promise<void>;
   updateTeam: (teamId: string, updates: Partial<Team>) => Promise<void>;
@@ -690,8 +838,16 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [creatorAccessMode, setCreatorAccessModeState] = useState<CreatorAccessMode>('allowlist');
   const [approvedCreators, setApprovedCreators] = useState<ApprovedCreator[]>([]);
   const [isSelfApprovedCreator, setIsSelfApprovedCreator] = useState<boolean>(false);
+  const [myCreatorRecord, setMyCreatorRecord] = useState<ApprovedCreator | null>(null);
   const [creatorControlError, setCreatorControlError] = useState<string | null>(null);
   const [siteDefaults, setSiteDefaults] = useState<SiteDefaultsSettings>(DEFAULT_SITE_DEFAULTS);
+  const [billingConfig, setBillingConfig] = useState<BillingConfigSettings>(DEFAULT_BILLING_CONFIG);
+  const [billingControlError, setBillingControlError] = useState<string | null>(null);
+  const [leagues, setLeagues] = useState<LeagueOrganization[]>([]);
+  const [licenseCodes, setLicenseCodes] = useState<LicenseCode[]>([]);
+  const [billingLedger, setBillingLedger] = useState<BillingLedgerEntry[]>([]);
+  const [billingRequests, setBillingRequests] = useState<BillingRequest[]>([]);
+  const [stripeEnabled, setStripeEnabled] = useState<boolean>(false);
   const [homeView, setHomeView] = useState<HomeViewMode>(() => parseHomeViewFromLocation());
   const [loginError, setLoginError] = useState<string | null>(null);
 
@@ -718,6 +874,14 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   useEffect(() => {
     isMountedRef.current = true;
     testConnection();
+    fetch('/api/billing/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (isMountedRef.current && data && typeof data.stripeEnabled === 'boolean') {
+          setStripeEnabled(data.stripeEnabled);
+        }
+      })
+      .catch(() => {});
     return () => {
       isMountedRef.current = false;
     };
@@ -873,9 +1037,51 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const isAdmin = isOwnerOfCurrent || isCollaboratorOfCurrent;
   const isPrimaryAdmin = isOwnerOfCurrent;
   const isSuperAdmin = isAuthenticated && userEmailLower === MAIN_SITE_ADMIN_EMAIL;
+
+  const myLeague = useMemo<LeagueOrganization | null>(() => {
+    if (!isAuthenticated || !userEmailLower) return null;
+    if (myCreatorRecord?.leagueId) {
+      const byCreatorLeague = leagues.find((l) => l.id === myCreatorRecord.leagueId);
+      if (byCreatorLeague) return byCreatorLeague;
+    }
+    return leagues.find((l) => l.contactEmail.toLowerCase() === userEmailLower) || null;
+  }, [isAuthenticated, userEmailLower, myCreatorRecord?.leagueId, leagues]);
+
+  const licenseBlockReason = useMemo<string | null>(() => {
+    if (!isAuthenticated || isSuperAdmin) return null;
+    if (creatorAccessMode !== 'open' && !isSelfApprovedCreator) return null;
+    if (myCreatorRecord?.paidUnlock) return null;
+    if (!billingConfig.enforceLicensing) return null;
+
+    if (!myLeague) {
+      return `Enter a valid licensing code and complete the organizer fee (${formatCurrencyCents(
+        billingConfig.defaultPerTournamentFeeCents,
+        billingConfig.currency
+      )}) to unlock tournament creation, or contact ${MAIN_SITE_ADMIN_EMAIL}.`;
+    }
+    if (myLeague.licenseStatus !== 'active') {
+      return `Your league license (${myLeague.name}) is currently ${myLeague.licenseStatus}. Renew or activate the annual license to create new tournaments.`;
+    }
+    if (myLeague.billingModel === 'credits' && myLeague.tournamentCredits < 1) {
+      return `${myLeague.name} has 0 tournament credits remaining. Request or purchase a credit pack to create another tournament.`;
+    }
+    return null;
+  }, [
+    isAuthenticated,
+    isSuperAdmin,
+    creatorAccessMode,
+    isSelfApprovedCreator,
+    myCreatorRecord?.paidUnlock,
+    billingConfig.enforceLicensing,
+    billingConfig.defaultPerTournamentFeeCents,
+    billingConfig.currency,
+    myLeague,
+  ]);
+
   const canCreateTournament =
     isAuthenticated &&
-    (isSuperAdmin || creatorAccessMode === 'open' || isSelfApprovedCreator);
+    (isSuperAdmin ||
+      ((creatorAccessMode === 'open' || isSelfApprovedCreator) && !licenseBlockReason));
 
   // Guard dedicated site-admin view: only brent.nevills@gmail.com may remain on it
   useEffect(() => {
@@ -1033,9 +1239,50 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     );
 
+    const billingRef = doc(db, 'app_settings', 'billing_config');
+    const unsubBilling = onSnapshot(
+      billingRef,
+      (snap) => {
+        if (!isMountedRef.current) return;
+        if (snap.exists()) {
+          const b = snap.data() as Partial<BillingConfigSettings>;
+          setBillingConfig({
+            defaultAnnualFeeCents:
+              typeof b.defaultAnnualFeeCents === 'number' && b.defaultAnnualFeeCents >= 0
+                ? b.defaultAnnualFeeCents
+                : DEFAULT_BILLING_CONFIG.defaultAnnualFeeCents,
+            defaultPerTournamentFeeCents:
+              typeof b.defaultPerTournamentFeeCents === 'number' &&
+              b.defaultPerTournamentFeeCents >= 0
+                ? b.defaultPerTournamentFeeCents
+                : DEFAULT_BILLING_CONFIG.defaultPerTournamentFeeCents,
+            currency: b.currency === 'USD' ? 'USD' : 'CAD',
+            enforceLicensing: Boolean(b.enforceLicensing),
+            allowPayAsYouGoInvoicing:
+              typeof b.allowPayAsYouGoInvoicing === 'boolean'
+                ? b.allowPayAsYouGoInvoicing
+                : true,
+            paymentInstructions:
+              typeof b.paymentInstructions === 'string'
+                ? b.paymentInstructions.slice(0, 500)
+                : DEFAULT_BILLING_CONFIG.paymentInstructions,
+            updatedAt: typeof b.updatedAt === 'string' ? b.updatedAt : '',
+          });
+        } else {
+          setBillingConfig(DEFAULT_BILLING_CONFIG);
+        }
+      },
+      () => {
+        if (isMountedRef.current) {
+          setBillingConfig(DEFAULT_BILLING_CONFIG);
+        }
+      }
+    );
+
     return () => {
       unsubAccess();
       unsubDefaults();
+      unsubBilling();
     };
   }, []);
 
@@ -1043,6 +1290,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!authReady || !isAuthenticated || !userEmailLower) {
       setApprovedCreators([]);
       setIsSelfApprovedCreator(false);
+      setMyCreatorRecord(null);
       setCreatorControlError(null);
       return;
     }
@@ -1059,12 +1307,19 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             return {
               email: (data.email || d.id).toLowerCase(),
               label: data.label || '',
+              leagueId: data.leagueId || '',
+              leagueName: data.leagueName || '',
+              role: data.role === 'league_admin' ? ('league_admin' as const) : ('organizer' as const),
+              licenseCode: data.licenseCode || '',
+              paidUnlock: Boolean(data.paidUnlock),
+              unlockedAt: data.unlockedAt || '',
               addedBy: data.addedBy || userEmailLower,
               addedAt: data.addedAt || '',
             };
           });
           list.sort((a, b) => a.email.localeCompare(b.email));
           setApprovedCreators(list);
+          setMyCreatorRecord(null);
           setCreatorControlError(null);
         },
         (err) => {
@@ -1083,19 +1338,170 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const unsub = onSnapshot(
         selfRef,
         (snap) => {
-          if (isMountedRef.current) {
-            setIsSelfApprovedCreator(snap.exists());
+          if (!isMountedRef.current) return;
+          if (snap.exists()) {
+            const data = snap.data() as ApprovedCreator;
+            setIsSelfApprovedCreator(true);
+            setMyCreatorRecord({
+              email: (data.email || snap.id).toLowerCase(),
+              label: data.label || '',
+              leagueId: data.leagueId || '',
+              leagueName: data.leagueName || '',
+              role: data.role === 'league_admin' ? 'league_admin' : 'organizer',
+              licenseCode: data.licenseCode || '',
+              paidUnlock: Boolean(data.paidUnlock),
+              unlockedAt: data.unlockedAt || '',
+              addedBy: data.addedBy || '',
+              addedAt: data.addedAt || '',
+            });
+          } else {
+            setIsSelfApprovedCreator(false);
+            setMyCreatorRecord(null);
           }
         },
         () => {
           if (isMountedRef.current) {
             setIsSelfApprovedCreator(false);
+            setMyCreatorRecord(null);
           }
         }
       );
       return () => unsub();
     }
   }, [authReady, isAuthenticated, userEmailLower, isSuperAdmin]);
+
+  // Leagues, Licensing Codes, Billing Ledger, and Billing Requests listeners
+  useEffect(() => {
+    if (!authReady || !isAuthenticated || !authUser || !userEmailLower) {
+      setLeagues([]);
+      setLicenseCodes([]);
+      setBillingLedger([]);
+      setBillingRequests([]);
+      setBillingControlError(null);
+      return;
+    }
+
+    if (isSuperAdmin) {
+      const unsubCodes = onSnapshot(
+        query(collection(db, 'license_codes')),
+        (snap) => {
+          if (!isMountedRef.current) return;
+          const list = snap.docs
+            .map((d) => d.data() as LicenseCode)
+            .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+          setLicenseCodes(list);
+        },
+        () => {}
+      );
+
+      const unsubLeagues = onSnapshot(
+        query(collection(db, 'leagues')),
+        (snap) => {
+          if (!isMountedRef.current) return;
+          const list = snap.docs
+            .map((d) => d.data() as LeagueOrganization)
+            .sort((a, b) => a.name.localeCompare(b.name));
+          setLeagues(list);
+          setBillingControlError(null);
+        },
+        (err) => {
+          console.warn('Leagues listener notice:', err);
+          if (isMountedRef.current) {
+            setBillingControlError(
+              'Deploy the updated firestore.rules in Firebase Console to enable live League & Fee Billing.'
+            );
+          }
+        }
+      );
+
+      const unsubLedger = onSnapshot(
+        query(collection(db, 'billing_ledger')),
+        (snap) => {
+          if (!isMountedRef.current) return;
+          const list = snap.docs
+            .map((d) => d.data() as BillingLedgerEntry)
+            .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+          setBillingLedger(list);
+        },
+        () => {}
+      );
+
+      const unsubRequests = onSnapshot(
+        query(collection(db, 'billing_requests')),
+        (snap) => {
+          if (!isMountedRef.current) return;
+          const list = snap.docs
+            .map((d) => d.data() as BillingRequest)
+            .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+          setBillingRequests(list);
+        },
+        () => {}
+      );
+
+      return () => {
+        unsubCodes();
+        unsubLeagues();
+        unsubLedger();
+        unsubRequests();
+      };
+    } else {
+      setLicenseCodes([]);
+      let unsubLeague: () => void = () => {};
+      if (myCreatorRecord?.leagueId) {
+        unsubLeague = onSnapshot(
+          doc(db, 'leagues', myCreatorRecord.leagueId),
+          (snap) => {
+            if (!isMountedRef.current) return;
+            setLeagues(snap.exists() ? [snap.data() as LeagueOrganization] : []);
+          },
+          () => {
+            if (isMountedRef.current) setLeagues([]);
+          }
+        );
+      } else {
+        unsubLeague = onSnapshot(
+          query(collection(db, 'leagues'), where('contactEmail', '==', userEmailLower)),
+          (snap) => {
+            if (!isMountedRef.current) return;
+            setLeagues(snap.docs.map((d) => d.data() as LeagueOrganization));
+          },
+          () => {
+            if (isMountedRef.current) setLeagues([]);
+          }
+        );
+      }
+
+      const unsubLedger = onSnapshot(
+        query(collection(db, 'billing_ledger'), where('creatorEmail', '==', userEmailLower)),
+        (snap) => {
+          if (!isMountedRef.current) return;
+          const list = snap.docs
+            .map((d) => d.data() as BillingLedgerEntry)
+            .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+          setBillingLedger(list);
+        },
+        () => {}
+      );
+
+      const unsubRequests = onSnapshot(
+        query(collection(db, 'billing_requests'), where('requesterUid', '==', authUser.uid)),
+        (snap) => {
+          if (!isMountedRef.current) return;
+          const list = snap.docs
+            .map((d) => d.data() as BillingRequest)
+            .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+          setBillingRequests(list);
+        },
+        () => {}
+      );
+
+      return () => {
+        unsubLeague();
+        unsubLedger();
+        unsubRequests();
+      };
+    }
+  }, [authReady, isAuthenticated, authUser, userEmailLower, isSuperAdmin, myCreatorRecord?.leagueId]);
 
   // Main Site Admin oversight list of all hosted tournaments (active only on Site Admin Settings page)
   useEffect(() => {
@@ -1652,30 +2058,74 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const versionStamp = String(Date.now());
     const ownerEmailLower = currentUser.email.toLowerCase();
 
-    // Enforce creator access control before generating/saving
+    // Enforce creator access control & league licensing before generating/saving
     const callerIsSuperAdmin = ownerEmailLower === MAIN_SITE_ADMIN_EMAIL;
+    let resolvedCreatorLeagueId = myCreatorRecord?.leagueId || myLeague?.id || '';
+    let activeLeagueForBilling: LeagueOrganization | null = myLeague;
+
     if (!callerIsSuperAdmin) {
       let openAccess = creatorAccessMode === 'open';
       let approvedSelf = isSelfApprovedCreator;
-      if (!openAccess && !approvedSelf) {
-        try {
-          const [accessSnap, selfSnap] = await Promise.all([
-            getDoc(doc(db, 'app_settings', 'creator_access')).catch(() => null),
-            getDoc(doc(db, 'tournament_creators', ownerEmailLower)).catch(() => null),
-          ]);
-          if (accessSnap?.exists() && (accessSnap.data() as { mode?: string })?.mode === 'open') {
-            openAccess = true;
+      let hasPaidOrganizerPass = Boolean(myCreatorRecord?.paidUnlock);
+      try {
+        const [accessSnap, selfSnap, billingSnap] = await Promise.all([
+          getDoc(doc(db, 'app_settings', 'creator_access')).catch(() => null),
+          getDoc(doc(db, 'tournament_creators', ownerEmailLower)).catch(() => null),
+          getDoc(doc(db, 'app_settings', 'billing_config')).catch(() => null),
+        ]);
+        if (accessSnap?.exists() && (accessSnap.data() as { mode?: string })?.mode === 'open') {
+          openAccess = true;
+        }
+        if (selfSnap?.exists()) {
+          approvedSelf = true;
+          const cData = selfSnap.data() as ApprovedCreator;
+          if (cData.leagueId) {
+            resolvedCreatorLeagueId = cData.leagueId;
           }
-          if (selfSnap?.exists()) {
-            approvedSelf = true;
+          if (cData.paidUnlock) {
+            hasPaidOrganizerPass = true;
           }
-        } catch {}
-      }
-      if (!openAccess && !approvedSelf) {
-        throw new Error(
-          siteDefaults.accessContactNote ||
-            `Tournament creation is currently restricted to approved organizers. Contact ${MAIN_SITE_ADMIN_EMAIL} to request creator access.`
-        );
+        }
+        if (!openAccess && !approvedSelf) {
+          throw new Error(
+            siteDefaults.accessContactNote ||
+              `Enter a valid licensing code and pay the organizer fee to unlock tournament creation, or contact ${MAIN_SITE_ADMIN_EMAIL}.`
+          );
+        }
+
+        const enforceLic = billingSnap?.exists()
+          ? Boolean((billingSnap.data() as Partial<BillingConfigSettings>).enforceLicensing)
+          : billingConfig.enforceLicensing;
+
+        if (resolvedCreatorLeagueId && (!activeLeagueForBilling || activeLeagueForBilling.id !== resolvedCreatorLeagueId)) {
+          const lSnap = await getDoc(doc(db, 'leagues', resolvedCreatorLeagueId)).catch(() => null);
+          if (lSnap?.exists()) {
+            activeLeagueForBilling = lSnap.data() as LeagueOrganization;
+          }
+        }
+
+        if (enforceLic && !hasPaidOrganizerPass) {
+          if (!activeLeagueForBilling) {
+            throw new Error(
+              `A verified licensing code & organizer fee payment or active league license is required to create tournaments. Contact ${MAIN_SITE_ADMIN_EMAIL}.`
+            );
+          }
+          if (activeLeagueForBilling.licenseStatus !== 'active') {
+            throw new Error(
+              `Your league license (${activeLeagueForBilling.name}) is currently ${activeLeagueForBilling.licenseStatus}. Renew the annual license before creating a tournament.`
+            );
+          }
+          if (
+            activeLeagueForBilling.billingModel === 'credits' &&
+            activeLeagueForBilling.tournamentCredits < 1
+          ) {
+            throw new Error(
+              `${activeLeagueForBilling.name} has 0 tournament credits remaining. Purchase or request a credit pack to create another tournament.`
+            );
+          }
+        }
+      } catch (err) {
+        if (err instanceof Error) throw err;
       }
     }
 
@@ -1725,6 +2175,83 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       await setDoc(doc(db, 'tournaments', newId), initialClean);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `tournaments/${newId}`);
+    }
+
+    // Step 1b: Log per-tournament fee entry & update league credits / unbilled usage balance
+    try {
+      const ledgerId = `tfee_${newId}_${Date.now().toString(36)}`.slice(0, 120);
+      const useLeague = activeLeagueForBilling;
+      const isCreditConsume = Boolean(
+        useLeague &&
+          useLeague.licenseStatus === 'active' &&
+          useLeague.billingModel === 'credits' &&
+          useLeague.tournamentCredits >= 1
+      );
+      const feeCents = useLeague
+        ? useLeague.perTournamentFeeCents
+        : billingConfig.defaultPerTournamentFeeCents;
+
+      const ledgerPayload: BillingLedgerEntry = callerIsSuperAdmin && !useLeague
+        ? {
+            id: ledgerId,
+            leagueId: 'site_admin',
+            leagueName: 'Main Site Admin',
+            entryType: 'tournament_fee',
+            description: `Tournament created by Site Admin: ${generated.name}`.slice(0, 240),
+            tournamentId: newId,
+            tournamentName: generated.name.slice(0, 200),
+            creatorEmail: ownerEmailLower,
+            amountCents: 0,
+            currency: billingConfig.currency,
+            status: 'waived',
+            paymentMethod: 'manual',
+            createdAt: nowIso,
+          }
+        : {
+            id: ledgerId,
+            leagueId: useLeague ? useLeague.id : 'independent',
+            leagueName: useLeague ? useLeague.name : 'Independent Organizer',
+            entryType: 'tournament_fee',
+            description: `Per-tournament fee: ${generated.name}`.slice(0, 240),
+            tournamentId: newId,
+            tournamentName: generated.name.slice(0, 200),
+            creatorEmail: ownerEmailLower,
+            amountCents: feeCents,
+            ...(isCreditConsume ? { creditsDelta: -1 } : {}),
+            currency: billingConfig.currency,
+            status: isCreditConsume ? 'credited' : 'unpaid',
+            paymentMethod: isCreditConsume ? 'credit' : 'invoice_po',
+            createdAt: nowIso,
+          };
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'billing_ledger', ledgerId), ledgerPayload);
+
+      if (useLeague && useLeague.licenseStatus === 'active') {
+        const nextCredits =
+          useLeague.billingModel === 'credits'
+            ? Math.max(0, useLeague.tournamentCredits - 1)
+            : useLeague.tournamentCredits;
+        const nextUnbilled =
+          useLeague.billingModel === 'invoice'
+            ? useLeague.unbilledFeesCents + useLeague.perTournamentFeeCents
+            : useLeague.unbilledFeesCents;
+        batch.set(
+          doc(db, 'leagues', useLeague.id),
+          {
+            ...useLeague,
+            tournamentCredits: nextCredits,
+            tournamentsCreatedCount: useLeague.tournamentsCreatedCount + 1,
+            unbilledFeesCents: nextUnbilled,
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+      }
+
+      await batch.commit();
+    } catch (billingErr) {
+      console.warn('Tournament billing ledger sync notice:', billingErr);
     }
 
     let finalLogoUrl = (input.logoUrl || '').trim();
@@ -2130,6 +2657,11 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setIsLegacyDelegatedConvenor(false);
     setApprovedCreators([]);
     setIsSelfApprovedCreator(false);
+    setMyCreatorRecord(null);
+    setLeagues([]);
+    setLicenseCodes([]);
+    setBillingLedger([]);
+    setBillingRequests([]);
     setAllSiteTournaments([]);
     setHomeView('hub');
   };
@@ -2190,9 +2722,45 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
+  const saveBillingConfig = async (
+    next: Omit<BillingConfigSettings, 'updatedAt'>
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the main site administrator can update billing settings.' };
+    }
+    const payload: BillingConfigSettings = {
+      defaultAnnualFeeCents: Math.max(0, Math.min(100_000_000, Math.round(next.defaultAnnualFeeCents))),
+      defaultPerTournamentFeeCents: Math.max(
+        0,
+        Math.min(10_000_000, Math.round(next.defaultPerTournamentFeeCents))
+      ),
+      currency: next.currency === 'USD' ? 'USD' : 'CAD',
+      enforceLicensing: Boolean(next.enforceLicensing),
+      allowPayAsYouGoInvoicing: Boolean(next.allowPayAsYouGoInvoicing),
+      paymentInstructions: (next.paymentInstructions || '').trim().slice(0, 500),
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      await setDoc(doc(db, 'app_settings', 'billing_config'), payload);
+      setBillingConfig(payload);
+      setBillingControlError(null);
+      return { ok: true };
+    } catch (err) {
+      const msg = extractSaveErrorMessage(err);
+      return {
+        ok: false,
+        error:
+          msg.includes('permission') || msg.includes('insufficient')
+            ? 'Missing Firestore permission. Deploy the updated firestore.rules in Firebase Console.'
+            : msg,
+      };
+    }
+  };
+
   const addApprovedCreator = async (
     rawEmail: string,
-    rawLabel?: string
+    rawLabel?: string,
+    options?: { leagueId?: string; leagueName?: string; role?: 'league_admin' | 'organizer' }
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!isSuperAdmin) {
       return { ok: false, error: 'Only the main site administrator can approve tournament creators.' };
@@ -2205,9 +2773,14 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (email === MAIN_SITE_ADMIN_EMAIL) {
       return { ok: false, error: `${email} is already the Main Site Admin.` };
     }
+    const cleanLeagueId = (options?.leagueId || '').trim().slice(0, 100);
+    const cleanLeagueName = (options?.leagueName || '').trim().slice(0, 120);
     const payload: ApprovedCreator = {
       email,
       ...(label ? { label } : {}),
+      ...(cleanLeagueId ? { leagueId: cleanLeagueId } : {}),
+      ...(cleanLeagueName ? { leagueName: cleanLeagueName } : {}),
+      ...(options?.role ? { role: options.role } : {}),
       addedBy: userEmailLower,
       addedAt: new Date().toISOString(),
     };
@@ -2226,6 +2799,39 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
+  const updateApprovedCreatorLeague = async (
+    rawEmail: string,
+    options: { label?: string; leagueId?: string; leagueName?: string; role?: 'league_admin' | 'organizer' }
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the main site administrator can update creator assignments.' };
+    }
+    const email = rawEmail.trim().toLowerCase();
+    const existingCreator = approvedCreators.find((c) => c.email === email);
+    if (!existingCreator) {
+      return { ok: false, error: 'Creator entry not found.' };
+    }
+    const cleanLeagueId = (options.leagueId || '').trim().slice(0, 100);
+    const cleanLeagueName = (options.leagueName || '').trim().slice(0, 120);
+    const cleanLabel =
+      options.label !== undefined ? options.label.trim().slice(0, 80) : existingCreator.label || '';
+    const payload: ApprovedCreator = {
+      email,
+      ...(cleanLabel ? { label: cleanLabel } : {}),
+      ...(cleanLeagueId ? { leagueId: cleanLeagueId } : {}),
+      ...(cleanLeagueName ? { leagueName: cleanLeagueName } : {}),
+      ...(options.role ? { role: options.role } : {}),
+      addedBy: existingCreator.addedBy || userEmailLower,
+      addedAt: existingCreator.addedAt || new Date().toISOString(),
+    };
+    try {
+      await setDoc(doc(db, 'tournament_creators', email), payload);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
+    }
+  };
+
   const removeApprovedCreator = async (
     rawEmail: string
   ): Promise<{ ok: boolean; error?: string }> => {
@@ -2240,6 +2846,945 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch (err) {
       const msg = extractSaveErrorMessage(err);
       return { ok: false, error: msg };
+    }
+  };
+
+  const saveLeague = async (
+    input: Partial<LeagueOrganization> & {
+      id?: string;
+      name: string;
+      shortCode: string;
+      contactEmail: string;
+    }
+  ): Promise<{ ok: boolean; league?: LeagueOrganization; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the main site administrator can manage leagues.' };
+    }
+    const cleanName = input.name.trim().slice(0, 120);
+    const cleanCode = input.shortCode.trim().toUpperCase().slice(0, 24);
+    const cleanEmail = input.contactEmail.trim().toLowerCase();
+    if (!cleanName || !cleanCode) {
+      return { ok: false, error: 'League name and short code are required.' };
+    }
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      return { ok: false, error: 'Please enter a valid league contact email address.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const todayStr = nowIso.slice(0, 10);
+    const nextYearDate = new Date();
+    nextYearDate.setFullYear(nextYearDate.getFullYear() + 1);
+    const defaultExpiryStr = nextYearDate.toISOString().slice(0, 10);
+
+    const existingLeague = input.id ? leagues.find((l) => l.id === input.id) : undefined;
+    const rawSlug = (input.id || cleanCode || cleanName)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48);
+    const leagueId = existingLeague
+      ? existingLeague.id
+      : `${rawSlug || 'league'}-${Math.random().toString(36).slice(2, 6)}`;
+
+    const payload: LeagueOrganization = {
+      id: leagueId,
+      name: cleanName,
+      shortCode: cleanCode,
+      ...(input.contactName?.trim()
+        ? { contactName: input.contactName.trim().slice(0, 100) }
+        : existingLeague?.contactName
+        ? { contactName: existingLeague.contactName }
+        : {}),
+      contactEmail: cleanEmail,
+      billingModel:
+        input.billingModel === 'invoice' || input.billingModel === 'credits'
+          ? input.billingModel
+          : existingLeague?.billingModel || 'credits',
+      licenseStatus:
+        input.licenseStatus || existingLeague?.licenseStatus || 'active',
+      licenseStartsAt:
+        (input.licenseStartsAt || existingLeague?.licenseStartsAt || todayStr).slice(0, 32),
+      licenseExpiresAt:
+        (input.licenseExpiresAt || existingLeague?.licenseExpiresAt || defaultExpiryStr).slice(0, 32),
+      annualFeeCents: Math.max(
+        0,
+        Math.round(
+          input.annualFeeCents !== undefined
+            ? input.annualFeeCents
+            : existingLeague?.annualFeeCents ?? billingConfig.defaultAnnualFeeCents
+        )
+      ),
+      annualFeePaid:
+        input.annualFeePaid !== undefined
+          ? input.annualFeePaid
+          : existingLeague?.annualFeePaid ?? true,
+      perTournamentFeeCents: Math.max(
+        0,
+        Math.round(
+          input.perTournamentFeeCents !== undefined
+            ? input.perTournamentFeeCents
+            : existingLeague?.perTournamentFeeCents ?? billingConfig.defaultPerTournamentFeeCents
+        )
+      ),
+      tournamentCredits: Math.max(
+        0,
+        Math.round(
+          input.tournamentCredits !== undefined
+            ? input.tournamentCredits
+            : existingLeague?.tournamentCredits ?? 0
+        )
+      ),
+      tournamentsCreatedCount:
+        input.tournamentsCreatedCount !== undefined
+          ? Math.max(0, Math.round(input.tournamentsCreatedCount))
+          : existingLeague?.tournamentsCreatedCount ?? 0,
+      unbilledFeesCents:
+        input.unbilledFeesCents !== undefined
+          ? Math.max(0, Math.round(input.unbilledFeesCents))
+          : existingLeague?.unbilledFeesCents ?? 0,
+      ...(input.notes !== undefined
+        ? input.notes.trim()
+          ? { notes: input.notes.trim().slice(0, 500) }
+          : {}
+        : existingLeague?.notes
+        ? { notes: existingLeague.notes }
+        : {}),
+      createdAt: existingLeague?.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'leagues', leagueId), payload);
+
+      // If creating a new paid/active league, record annual license entry in ledger
+      if (!existingLeague && payload.annualFeeCents > 0) {
+        const ledgerId = `lic_${leagueId}_${Date.now().toString(36)}`.slice(0, 120);
+        const ledgerEntry: BillingLedgerEntry = {
+          id: ledgerId,
+          leagueId,
+          leagueName: payload.name,
+          entryType: 'annual_license',
+          description: `Annual League License (${payload.shortCode} · ${payload.licenseStartsAt} to ${payload.licenseExpiresAt})`.slice(
+            0,
+            240
+          ),
+          creatorEmail: cleanEmail,
+          amountCents: payload.annualFeeCents,
+          ...(payload.tournamentCredits > 0 ? { creditsDelta: payload.tournamentCredits } : {}),
+          currency: billingConfig.currency,
+          status: payload.annualFeePaid ? 'paid' : 'unpaid',
+          paymentMethod: 'manual',
+          createdAt: nowIso,
+          ...(payload.annualFeePaid ? { paidAt: nowIso } : {}),
+        };
+        batch.set(doc(db, 'billing_ledger', ledgerId), ledgerEntry);
+      }
+
+      await batch.commit();
+      return { ok: true, league: payload };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
+    }
+  };
+
+  const renewLeagueAnnualLicense = async (
+    leagueId: string,
+    options?: {
+      amountCents?: number;
+      paymentMethod?: BillingPaymentMethod;
+      referenceNote?: string;
+      markPaid?: boolean;
+    }
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the main site administrator can renew league licenses.' };
+    }
+    const target = leagues.find((l) => l.id === leagueId);
+    if (!target) return { ok: false, error: 'League not found.' };
+
+    const nowIso = new Date().toISOString();
+    const todayStr = nowIso.slice(0, 10);
+    const baseDate =
+      target.licenseExpiresAt && target.licenseExpiresAt > todayStr
+        ? new Date(`${target.licenseExpiresAt}T00:00:00Z`)
+        : new Date();
+    const nextExpiry = new Date(baseDate);
+    nextExpiry.setFullYear(nextExpiry.getFullYear() + 1);
+    const nextExpiryStr = nextExpiry.toISOString().slice(0, 10);
+
+    const amountCents =
+      options?.amountCents !== undefined ? Math.max(0, Math.round(options.amountCents)) : target.annualFeeCents;
+    const markPaid = options?.markPaid !== false;
+    const ledgerId = `ren_${leagueId}_${Date.now().toString(36)}`.slice(0, 120);
+
+    const updatedLeague: LeagueOrganization = {
+      ...target,
+      licenseStatus: 'active',
+      licenseStartsAt: target.licenseExpiresAt > todayStr ? target.licenseStartsAt : todayStr,
+      licenseExpiresAt: nextExpiryStr,
+      annualFeePaid: markPaid,
+      updatedAt: nowIso,
+    };
+
+    const ledgerEntry: BillingLedgerEntry = {
+      id: ledgerId,
+      leagueId: target.id,
+      leagueName: target.name,
+      entryType: 'annual_license',
+      description: `Annual License Renewal (${target.shortCode} · valid until ${nextExpiryStr})`.slice(0, 240),
+      creatorEmail: target.contactEmail,
+      amountCents,
+      currency: billingConfig.currency,
+      status: markPaid ? 'paid' : 'unpaid',
+      paymentMethod: options?.paymentMethod || 'manual',
+      ...(options?.referenceNote?.trim()
+        ? { referenceNote: options.referenceNote.trim().slice(0, 240) }
+        : {}),
+      createdAt: nowIso,
+      ...(markPaid ? { paidAt: nowIso } : {}),
+    };
+
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'leagues', target.id), updatedLeague);
+      batch.set(doc(db, 'billing_ledger', ledgerId), ledgerEntry);
+      await batch.commit();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
+    }
+  };
+
+  const grantLeagueCredits = async (
+    leagueId: string,
+    creditsToAdd: number,
+    options?: {
+      amountCents?: number;
+      paymentMethod?: BillingPaymentMethod;
+      referenceNote?: string;
+      markPaid?: boolean;
+    }
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the main site administrator can grant tournament credits.' };
+    }
+    const target = leagues.find((l) => l.id === leagueId);
+    if (!target) return { ok: false, error: 'League not found.' };
+
+    const safeDelta = Math.max(1, Math.min(1000, Math.round(creditsToAdd)));
+    const nowIso = new Date().toISOString();
+    const amountCents =
+      options?.amountCents !== undefined
+        ? Math.max(0, Math.round(options.amountCents))
+        : safeDelta * target.perTournamentFeeCents;
+    const markPaid = options?.markPaid !== false;
+    const ledgerId = `crd_${leagueId}_${Date.now().toString(36)}`.slice(0, 120);
+
+    const updatedLeague: LeagueOrganization = {
+      ...target,
+      tournamentCredits: Math.min(10000, target.tournamentCredits + safeDelta),
+      updatedAt: nowIso,
+    };
+
+    const ledgerEntry: BillingLedgerEntry = {
+      id: ledgerId,
+      leagueId: target.id,
+      leagueName: target.name,
+      entryType: 'credit_pack',
+      description: `Added ${safeDelta} tournament credit${safeDelta === 1 ? '' : 's'} (${target.shortCode})`.slice(0, 240),
+      creatorEmail: target.contactEmail,
+      amountCents,
+      creditsDelta: safeDelta,
+      currency: billingConfig.currency,
+      status: markPaid ? 'paid' : 'unpaid',
+      paymentMethod: options?.paymentMethod || 'manual',
+      ...(options?.referenceNote?.trim()
+        ? { referenceNote: options.referenceNote.trim().slice(0, 240) }
+        : {}),
+      createdAt: nowIso,
+      ...(markPaid ? { paidAt: nowIso } : {}),
+    };
+
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'leagues', target.id), updatedLeague);
+      batch.set(doc(db, 'billing_ledger', ledgerId), ledgerEntry);
+      await batch.commit();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
+    }
+  };
+
+  const deleteLeague = async (leagueId: string): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the main site administrator can delete leagues.' };
+    }
+    try {
+      await deleteDoc(doc(db, 'leagues', leagueId));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
+    }
+  };
+
+  const recordManualLedgerPayment = async (input: {
+    leagueId: string;
+    entryType: BillingLedgerEntry['entryType'];
+    description: string;
+    amountCents: number;
+    creditsDelta?: number;
+    paymentMethod: BillingPaymentMethod;
+    status: BillingLedgerStatus;
+    referenceNote?: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the main site administrator can record billing entries.' };
+    }
+    const target = leagues.find((l) => l.id === input.leagueId);
+    if (!target) return { ok: false, error: 'Selected league not found.' };
+
+    const nowIso = new Date().toISOString();
+    const ledgerId = `pay_${target.id}_${Date.now().toString(36)}`.slice(0, 120);
+    const entry: BillingLedgerEntry = {
+      id: ledgerId,
+      leagueId: target.id,
+      leagueName: target.name,
+      entryType: input.entryType,
+      description: (input.description || `${target.shortCode} billing adjustment`).trim().slice(0, 240),
+      creatorEmail: target.contactEmail,
+      amountCents: Math.round(input.amountCents),
+      ...(input.creditsDelta ? { creditsDelta: Math.round(input.creditsDelta) } : {}),
+      currency: billingConfig.currency,
+      status: input.status,
+      paymentMethod: input.paymentMethod,
+      ...(input.referenceNote?.trim()
+        ? { referenceNote: input.referenceNote.trim().slice(0, 240) }
+        : {}),
+      createdAt: nowIso,
+      ...(input.status === 'paid' ? { paidAt: nowIso } : {}),
+    };
+
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'billing_ledger', ledgerId), entry);
+
+      if (input.entryType === 'payment' && input.status === 'paid' && input.amountCents > 0) {
+        batch.set(doc(db, 'leagues', target.id), {
+          ...target,
+          unbilledFeesCents: Math.max(0, target.unbilledFeesCents - Math.round(input.amountCents)),
+          updatedAt: nowIso,
+        });
+      }
+
+      await batch.commit();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
+    }
+  };
+
+  const updateLedgerEntryStatus = async (
+    entryId: string,
+    status: BillingLedgerStatus,
+    paymentMethod?: BillingPaymentMethod,
+    referenceNote?: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the main site administrator can update ledger statuses.' };
+    }
+    const entry = billingLedger.find((e) => e.id === entryId);
+    if (!entry) return { ok: false, error: 'Ledger entry not found.' };
+
+    const nowIso = new Date().toISOString();
+    const updatedEntry: BillingLedgerEntry = {
+      ...entry,
+      status,
+      ...(paymentMethod ? { paymentMethod } : {}),
+      ...(referenceNote !== undefined
+        ? referenceNote.trim()
+          ? { referenceNote: referenceNote.trim().slice(0, 240) }
+          : {}
+        : {}),
+      ...(status === 'paid' ? { paidAt: nowIso } : {}),
+    };
+
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'billing_ledger', entryId), updatedEntry);
+
+      // Adjust league unbilledFeesCents when transitioning tournament_fee unpaid <-> paid/waived
+      const league = leagues.find((l) => l.id === entry.leagueId);
+      if (league && entry.entryType === 'tournament_fee') {
+        let deltaUnbilled = 0;
+        if (entry.status === 'unpaid' && (status === 'paid' || status === 'waived')) {
+          deltaUnbilled = -Math.max(0, entry.amountCents);
+        } else if ((entry.status === 'paid' || entry.status === 'waived') && status === 'unpaid') {
+          deltaUnbilled = Math.max(0, entry.amountCents);
+        }
+        if (deltaUnbilled !== 0) {
+          batch.set(doc(db, 'leagues', league.id), {
+            ...league,
+            unbilledFeesCents: Math.max(0, league.unbilledFeesCents + deltaUnbilled),
+            updatedAt: nowIso,
+          });
+        }
+      }
+
+      await batch.commit();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
+    }
+  };
+
+  const validateLicenseCode = async (
+    rawCode: string
+  ): Promise<{ ok: boolean; licenseCode?: LicenseCode; error?: string }> => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !currentUser.emailVerified) {
+      return { ok: false, error: 'Sign in with Google first to validate your licensing code.' };
+    }
+    const cleanCode = rawCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 64);
+    if (cleanCode.length < 3) {
+      return { ok: false, error: 'Enter a valid licensing code (at least 3 characters).' };
+    }
+
+    try {
+      const snap = await getDoc(doc(db, 'license_codes', cleanCode));
+      if (!snap.exists()) {
+        return { ok: false, error: `Licensing code "${cleanCode}" was not found.` };
+      }
+      const data = snap.data() as LicenseCode;
+      if (!data.isActive) {
+        return { ok: false, error: `Licensing code "${cleanCode}" is currently inactive.` };
+      }
+      const todayStr = new Date().toISOString().slice(0, 10);
+      if (data.expiresAt && data.expiresAt < todayStr) {
+        return { ok: false, error: `Licensing code "${cleanCode}" expired on ${data.expiresAt}.` };
+      }
+      if (data.maxRedemptions > 0 && data.redemptionsCount >= data.maxRedemptions) {
+        return {
+          ok: false,
+          error: `Licensing code "${cleanCode}" has reached its maximum number of redemptions.`,
+        };
+      }
+      return { ok: true, licenseCode: data };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
+    }
+  };
+
+  const saveLicenseCode = async (input: {
+    code: string;
+    label: string;
+    leagueId?: string;
+    leagueName?: string;
+    feeCents?: number;
+    creditsPerRedemption?: number;
+    maxRedemptions?: number;
+    expiresAt?: string;
+    isActive?: boolean;
+  }): Promise<{ ok: boolean; licenseCode?: LicenseCode; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the main site administrator can manage licensing codes.' };
+    }
+    const cleanCode = input.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 64);
+    const cleanLabel = input.label.trim().slice(0, 120);
+    if (cleanCode.length < 3) {
+      return {
+        ok: false,
+        error: 'Licensing code must be 3–64 characters using letters, numbers, hyphens, or underscores.',
+      };
+    }
+    if (!cleanLabel) {
+      return { ok: false, error: 'Please enter a label/description for this licensing code.' };
+    }
+
+    const existing = licenseCodes.find((c) => c.code === cleanCode);
+    const nowIso = new Date().toISOString();
+    const payload: LicenseCode = {
+      code: cleanCode,
+      label: cleanLabel,
+      ...(input.leagueId?.trim() ? { leagueId: input.leagueId.trim().slice(0, 100) } : {}),
+      ...(input.leagueName?.trim() ? { leagueName: input.leagueName.trim().slice(0, 120) } : {}),
+      feeCents: Math.max(
+        0,
+        Math.min(
+          10_000_000,
+          Math.round(
+            input.feeCents !== undefined
+              ? input.feeCents
+              : existing?.feeCents ?? billingConfig.defaultPerTournamentFeeCents
+          )
+        )
+      ),
+      creditsPerRedemption: Math.max(
+        0,
+        Math.min(1000, Math.round(input.creditsPerRedemption ?? existing?.creditsPerRedemption ?? 1))
+      ),
+      maxRedemptions: Math.max(
+        0,
+        Math.min(100_000, Math.round(input.maxRedemptions ?? existing?.maxRedemptions ?? 0))
+      ),
+      redemptionsCount: existing?.redemptionsCount ?? 0,
+      ...(input.expiresAt?.trim() ? { expiresAt: input.expiresAt.trim().slice(0, 32) } : {}),
+      isActive: input.isActive !== undefined ? Boolean(input.isActive) : existing?.isActive ?? true,
+      createdAt: existing?.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+
+    try {
+      await setDoc(doc(db, 'license_codes', cleanCode), payload);
+      return { ok: true, licenseCode: payload };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
+    }
+  };
+
+  const toggleLicenseCodeActive = async (
+    code: string,
+    isActive: boolean
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the main site administrator can update licensing codes.' };
+    }
+    const cleanCode = code.trim().toUpperCase();
+    const existing = licenseCodes.find((c) => c.code === cleanCode);
+    if (!existing) return { ok: false, error: 'Licensing code not found.' };
+
+    try {
+      await setDoc(doc(db, 'license_codes', cleanCode), {
+        ...existing,
+        isActive,
+        updatedAt: new Date().toISOString(),
+      });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
+    }
+  };
+
+  const deleteLicenseCode = async (code: string): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the main site administrator can delete licensing codes.' };
+    }
+    const cleanCode = code.trim().toUpperCase();
+    try {
+      await deleteDoc(doc(db, 'license_codes', cleanCode));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
+    }
+  };
+
+  const submitBillingRequest = async (input: {
+    requestType: BillingRequestType;
+    leagueId?: string;
+    leagueName: string;
+    licenseCode?: string;
+    creditsRequested: number;
+    amountCents: number;
+    paymentMethod: BillingRequestPaymentMethod;
+    referenceNote?: string;
+    stripeSessionId?: string;
+  }): Promise<{ ok: boolean; request?: BillingRequest; error?: string }> => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !currentUser.emailVerified || !currentUser.email) {
+      return { ok: false, error: 'Please sign in with Google first.' };
+    }
+    const cleanLeagueName = input.leagueName.trim().slice(0, 120);
+    if (!cleanLeagueName) {
+      return { ok: false, error: 'League or organization name is required.' };
+    }
+    const cleanLicenseCode = input.licenseCode
+      ? input.licenseCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 64)
+      : '';
+    const nowIso = new Date().toISOString();
+    const requestId = `breq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`.slice(0, 120);
+
+    const payload: BillingRequest = {
+      id: requestId,
+      requesterEmail: currentUser.email.toLowerCase(),
+      requesterUid: currentUser.uid,
+      ...(input.leagueId?.trim() ? { leagueId: input.leagueId.trim().slice(0, 128) } : {}),
+      leagueName: cleanLeagueName,
+      ...(cleanLicenseCode ? { licenseCode: cleanLicenseCode } : {}),
+      requestType: input.requestType,
+      creditsRequested: Math.max(0, Math.min(10000, Math.round(input.creditsRequested || 0))),
+      amountCents: Math.max(0, Math.min(100_000_000, Math.round(input.amountCents || 0))),
+      currency: billingConfig.currency,
+      paymentMethod: input.paymentMethod,
+      ...(input.referenceNote?.trim() ? { referenceNote: input.referenceNote.trim().slice(0, 400) } : {}),
+      ...(input.stripeSessionId?.trim() ? { stripeSessionId: input.stripeSessionId.trim().slice(0, 200) } : {}),
+      status: 'pending',
+      createdAt: nowIso,
+    };
+
+    try {
+      await setDoc(doc(db, 'billing_requests', requestId), payload);
+      return { ok: true, request: payload };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
+    }
+  };
+
+  const resolveBillingRequest = async (
+    requestId: string,
+    decision: 'approved' | 'rejected',
+    options?: {
+      paymentMethod?: BillingPaymentMethod;
+      referenceNote?: string;
+    }
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) {
+      return { ok: false, error: 'Only the main site administrator can resolve billing requests.' };
+    }
+    const req = billingRequests.find((r) => r.id === requestId);
+    if (!req) return { ok: false, error: 'Billing request not found.' };
+    if (req.status !== 'pending') {
+      return { ok: false, error: 'This request has already been resolved.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const todayStr = nowIso.slice(0, 10);
+    const resolvedReq: BillingRequest = {
+      ...req,
+      status: decision,
+      resolvedAt: nowIso,
+      resolvedBy: userEmailLower,
+    };
+
+    if (decision === 'rejected') {
+      try {
+        await setDoc(doc(db, 'billing_requests', requestId), resolvedReq);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: extractSaveErrorMessage(err) };
+      }
+    }
+
+    const payMethod: BillingPaymentMethod =
+      options?.paymentMethod ||
+      (req.paymentMethod === 'cheque' ? 'manual' : req.paymentMethod);
+
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'billing_requests', requestId), resolvedReq);
+
+      let targetLeague =
+        (req.leagueId ? leagues.find((l) => l.id === req.leagueId) : undefined) ||
+        leagues.find((l) => l.name.toLowerCase() === req.leagueName.toLowerCase());
+
+      if (req.requestType === 'organizer_unlock') {
+        const requesterEmailLower = req.requesterEmail.toLowerCase();
+        const existingCreator = approvedCreators.find((c) => c.email === requesterEmailLower);
+        const creatorPayload: ApprovedCreator = {
+          email: requesterEmailLower,
+          label:
+            existingCreator?.label ||
+            (req.licenseCode ? `Unlocked via ${req.licenseCode}` : 'Paid Organizer'),
+          ...(targetLeague?.id
+            ? { leagueId: targetLeague.id, leagueName: targetLeague.name }
+            : existingCreator?.leagueId
+            ? { leagueId: existingCreator.leagueId, leagueName: existingCreator.leagueName }
+            : {}),
+          role: existingCreator?.role || 'organizer',
+          ...(req.licenseCode ? { licenseCode: req.licenseCode } : {}),
+          paidUnlock: true,
+          unlockedAt: nowIso,
+          addedBy: existingCreator?.addedBy || userEmailLower,
+          addedAt: existingCreator?.addedAt || nowIso,
+        };
+        batch.set(doc(db, 'tournament_creators', requesterEmailLower), creatorPayload);
+
+        if (req.licenseCode) {
+          const codeDoc = licenseCodes.find((c) => c.code === req.licenseCode);
+          if (codeDoc) {
+            batch.set(doc(db, 'license_codes', codeDoc.code), {
+              ...codeDoc,
+              redemptionsCount: Math.min(100_000, codeDoc.redemptionsCount + 1),
+              updatedAt: nowIso,
+            });
+          }
+        }
+
+        if (targetLeague && req.creditsRequested > 0) {
+          batch.set(doc(db, 'leagues', targetLeague.id), {
+            ...targetLeague,
+            tournamentCredits: Math.min(
+              10_000,
+              targetLeague.tournamentCredits + req.creditsRequested
+            ),
+            updatedAt: nowIso,
+          });
+        }
+      } else if (req.requestType === 'new_league' && !targetLeague) {
+        const nextYr = new Date();
+        nextYr.setFullYear(nextYr.getFullYear() + 1);
+        const expiryStr = nextYr.toISOString().slice(0, 10);
+        const slug = req.leagueName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 42);
+        const newLeagueId = `${slug || 'league'}-${Math.random().toString(36).slice(2, 6)}`;
+        const shortCode =
+          req.leagueName
+            .split(/\s+/)
+            .map((w) => w[0] || '')
+            .join('')
+            .toUpperCase()
+            .slice(0, 8) || 'LG';
+
+        targetLeague = {
+          id: newLeagueId,
+          name: req.leagueName,
+          shortCode,
+          contactEmail: req.requesterEmail.toLowerCase(),
+          billingModel: 'credits',
+          licenseStatus: 'active',
+          licenseStartsAt: todayStr,
+          licenseExpiresAt: expiryStr,
+          annualFeeCents: billingConfig.defaultAnnualFeeCents,
+          annualFeePaid: true,
+          perTournamentFeeCents: billingConfig.defaultPerTournamentFeeCents,
+          tournamentCredits: req.creditsRequested,
+          tournamentsCreatedCount: 0,
+          unbilledFeesCents: 0,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+
+        batch.set(doc(db, 'leagues', newLeagueId), targetLeague);
+
+        // Also approve & link requester in tournament_creators
+        const creatorPayload: ApprovedCreator = {
+          email: req.requesterEmail.toLowerCase(),
+          label: `${req.leagueName} Admin`,
+          leagueId: newLeagueId,
+          leagueName: req.leagueName,
+          role: 'league_admin',
+          paidUnlock: true,
+          unlockedAt: nowIso,
+          addedBy: userEmailLower,
+          addedAt: nowIso,
+        };
+        batch.set(
+          doc(db, 'tournament_creators', req.requesterEmail.toLowerCase()),
+          creatorPayload
+        );
+      } else if (targetLeague) {
+        const nextLeague: LeagueOrganization = { ...targetLeague, updatedAt: nowIso };
+        if (req.requestType === 'annual_renewal' || req.requestType === 'new_league') {
+          const baseDate =
+            targetLeague.licenseExpiresAt && targetLeague.licenseExpiresAt > todayStr
+              ? new Date(`${targetLeague.licenseExpiresAt}T00:00:00Z`)
+              : new Date();
+          const nextYr = new Date(baseDate);
+          nextYr.setFullYear(nextYr.getFullYear() + 1);
+          nextLeague.licenseStatus = 'active';
+          nextLeague.annualFeePaid = true;
+          nextLeague.licenseStartsAt =
+            targetLeague.licenseExpiresAt > todayStr ? targetLeague.licenseStartsAt : todayStr;
+          nextLeague.licenseExpiresAt = nextYr.toISOString().slice(0, 10);
+          if (req.creditsRequested > 0) {
+            nextLeague.tournamentCredits = targetLeague.tournamentCredits + req.creditsRequested;
+          }
+        } else if (req.requestType === 'credit_pack') {
+          nextLeague.tournamentCredits =
+            targetLeague.tournamentCredits + Math.max(0, req.creditsRequested);
+        } else if (req.requestType === 'invoice_payment') {
+          nextLeague.unbilledFeesCents = Math.max(
+            0,
+            targetLeague.unbilledFeesCents - req.amountCents
+          );
+        }
+        batch.set(doc(db, 'leagues', targetLeague.id), nextLeague);
+      }
+
+      const ledgerId = `req_${requestId}_${Date.now().toString(36)}`.slice(0, 120);
+      const entryType: BillingLedgerEntry['entryType'] =
+        req.requestType === 'annual_renewal' || req.requestType === 'new_league'
+          ? 'annual_license'
+          : req.requestType === 'credit_pack'
+          ? 'credit_pack'
+          : 'payment';
+
+      const ledgerDesc =
+        req.requestType === 'organizer_unlock'
+          ? `Organizer Access Unlock${req.licenseCode ? ` · Code ${req.licenseCode}` : ''}`
+          : `Approved ${req.requestType.replace(/_/g, ' ')} (${req.leagueName})${
+              req.creditsRequested > 0 ? ` + ${req.creditsRequested} credits` : ''
+            }`;
+
+      const ledgerPayload: BillingLedgerEntry = {
+        id: ledgerId,
+        leagueId: targetLeague?.id || req.leagueId || 'organizer_pass',
+        leagueName: targetLeague?.name || req.leagueName,
+        entryType,
+        description: ledgerDesc.slice(0, 240),
+        creatorEmail: req.requesterEmail.toLowerCase(),
+        amountCents: req.amountCents,
+        ...(req.creditsRequested > 0 ? { creditsDelta: req.creditsRequested } : {}),
+        currency: req.currency,
+        status: 'paid',
+        paymentMethod: payMethod,
+        ...(req.stripeSessionId ? { stripeSessionId: req.stripeSessionId } : {}),
+        ...(options?.referenceNote?.trim() || req.referenceNote?.trim()
+          ? {
+              referenceNote: (options?.referenceNote?.trim() || req.referenceNote?.trim() || '').slice(
+                0,
+                240
+              ),
+            }
+          : {}),
+        createdAt: nowIso,
+        paidAt: nowIso,
+      };
+      batch.set(doc(db, 'billing_ledger', ledgerId), ledgerPayload);
+
+      await batch.commit();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
+    }
+  };
+
+  const startStripeCheckout = async (input: {
+    requestType: BillingRequestType;
+    leagueId?: string;
+    leagueName: string;
+    licenseCode?: string;
+    creditsCount: number;
+    amountCents: number;
+    description?: string;
+  }): Promise<{ ok: boolean; url?: string; error?: string }> => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !currentUser.emailVerified) {
+      return { ok: false, error: 'Please sign in with Google before checking out.' };
+    }
+    try {
+      const idToken = await currentUser.getIdToken();
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const resp = await fetch('/api/billing/create-checkout-session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          requestType: input.requestType,
+          leagueId: input.leagueId || '',
+          leagueName: input.leagueName,
+          licenseCode: input.licenseCode || '',
+          creditsCount: input.creditsCount,
+          amountCents: input.amountCents,
+          currency: billingConfig.currency,
+          description: input.description,
+          successUrl: `${origin}/?billing_status=success`,
+          cancelUrl: `${origin}/?billing_status=cancelled`,
+        }),
+      });
+      const json = (await resp.json()) as { url?: string; error?: string };
+      if (!resp.ok || !json.url) {
+        return { ok: false, error: json.error || 'Unable to launch Stripe Checkout.' };
+      }
+      return { ok: true, url: json.url };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
+    }
+  };
+
+  const verifyStripeSession = async (
+    sessionId: string
+  ): Promise<{
+    ok: boolean;
+    paid?: boolean;
+    recorded?: boolean;
+    amountTotal?: number;
+    currency?: string;
+    metadata?: Record<string, string>;
+    error?: string;
+  }> => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !currentUser.emailVerified || !currentUser.email) {
+      return { ok: false, error: 'Sign in with Google to verify your checkout session.' };
+    }
+    try {
+      const idToken = await currentUser.getIdToken();
+      const resp = await fetch('/api/billing/verify-session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ sessionId }),
+      });
+      const data = (await resp.json()) as {
+        paid?: boolean;
+        amountTotal?: number;
+        currency?: string;
+        metadata?: Record<string, string>;
+        error?: string;
+      };
+      if (!resp.ok) {
+        return { ok: false, error: data.error || 'Could not verify payment session.' };
+      }
+      let recorded = false;
+      const handledKey = `thub_stripe_recorded_${sessionId}`;
+      const alreadyTracked =
+        (typeof window !== 'undefined' && localStorage.getItem(handledKey) === '1') ||
+        billingRequests.some((r) => r.stripeSessionId === sessionId);
+
+      if (data.paid && !alreadyTracked) {
+        const meta = data.metadata || {};
+        const reqType = (meta.requestType as BillingRequestType) || 'organizer_unlock';
+        const creditsRequested = Math.max(0, Number(meta.creditsCount || 0) || 0);
+        const leagueName = meta.leagueName || myLeague?.name || 'Organizer Creation Pass';
+        const leagueId = meta.leagueId || myLeague?.id;
+        const licenseCode = meta.licenseCode || '';
+        const submitRes = await submitBillingRequest({
+          requestType: reqType,
+          leagueId,
+          leagueName,
+          licenseCode,
+          creditsRequested,
+          amountCents: data.amountTotal || 0,
+          paymentMethod: 'stripe',
+          stripeSessionId: sessionId,
+          referenceNote: `Stripe Checkout Verified (${formatCurrencyCents(
+            data.amountTotal || 0,
+            data.currency === 'USD' ? 'USD' : 'CAD'
+          )})${licenseCode ? ` · Code: ${licenseCode}` : ''}`,
+        });
+        if (submitRes.ok) {
+          recorded = true;
+          if (typeof window !== 'undefined') {
+            try {
+              localStorage.setItem(handledKey, '1');
+            } catch {}
+          }
+          if (isSuperAdmin && submitRes.request) {
+            await resolveBillingRequest(submitRes.request.id, 'approved', {
+              paymentMethod: 'stripe',
+              referenceNote: `Stripe Session ${sessionId}`,
+            });
+          }
+        }
+      }
+
+      return {
+        ok: true,
+        paid: Boolean(data.paid),
+        recorded,
+        amountTotal: data.amountTotal,
+        currency: data.currency,
+        metadata: data.metadata,
+      };
+    } catch (err) {
+      return { ok: false, error: extractSaveErrorMessage(err) };
     }
   };
 
@@ -2965,10 +4510,20 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         isPrimaryAdmin,
         isSuperAdmin,
         canCreateTournament,
+        licenseBlockReason,
         creatorAccessMode,
         approvedCreators,
         creatorControlError,
         siteDefaults,
+        billingConfig,
+        billingControlError,
+        leagues,
+        myLeague,
+        myCreatorRecord,
+        licenseCodes,
+        billingLedger,
+        billingRequests,
+        stripeEnabled,
         authReady,
         userEmail,
         userDisplayName,
@@ -2985,8 +4540,24 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         logout,
         setCreatorAccessMode,
         saveSiteDefaults,
+        saveBillingConfig,
         addApprovedCreator,
+        updateApprovedCreatorLeague,
         removeApprovedCreator,
+        validateLicenseCode,
+        saveLicenseCode,
+        toggleLicenseCodeActive,
+        deleteLicenseCode,
+        saveLeague,
+        renewLeagueAnnualLicense,
+        grantLeagueCredits,
+        deleteLeague,
+        recordManualLedgerPayment,
+        updateLedgerEntryStatus,
+        submitBillingRequest,
+        resolveBillingRequest,
+        startStripeCheckout,
+        verifyStripeSession,
         addCoConvenor,
         removeCoConvenor,
         updateTeam,

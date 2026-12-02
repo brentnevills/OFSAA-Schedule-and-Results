@@ -67,8 +67,47 @@ service cloud.firestore {
               exists(/databases/$(database)/documents/tournament_creators/$(userEmailLower())));
     }
 
+    function isLicensingEnforced() {
+      return exists(/databases/$(database)/documents/app_settings/billing_config) &&
+             get(/databases/$(database)/documents/app_settings/billing_config).data.enforceLicensing == true;
+    }
+
+    function creatorLeagueId() {
+      return get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data.leagueId;
+    }
+
+    function hasValidCreatorLeagueLicense() {
+      return userEmailLower().size() > 0 &&
+             exists(/databases/$(database)/documents/tournament_creators/$(userEmailLower())) &&
+             ('leagueId' in get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data) &&
+             creatorLeagueId() is string &&
+             creatorLeagueId().size() > 0 &&
+             exists(/databases/$(database)/documents/leagues/$(creatorLeagueId())) &&
+             get(/databases/$(database)/documents/leagues/$(creatorLeagueId())).data.licenseStatus == 'active' &&
+             (get(/databases/$(database)/documents/leagues/$(creatorLeagueId())).data.billingModel == 'invoice' ||
+              get(/databases/$(database)/documents/leagues/$(creatorLeagueId())).data.tournamentCredits >= 1);
+    }
+
+    function isUserInLeague(leagueId) {
+      return isSignedIn() &&
+             userEmailLower().size() > 0 &&
+             exists(/databases/$(database)/documents/tournament_creators/$(userEmailLower())) &&
+             ('leagueId' in get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data) &&
+             get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data.leagueId == leagueId;
+    }
+
+    function hasValidOrganizerPass() {
+      return userEmailLower().size() > 0 &&
+             exists(/databases/$(database)/documents/tournament_creators/$(userEmailLower())) &&
+             ('paidUnlock' in get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data) &&
+             get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data.paidUnlock == true;
+    }
+
     function canCreateTournament() {
-      return isSignedIn() && (isApprovedCreator() || isCreatorAccessOpen());
+      return isSuperAdmin() ||
+             (isSignedIn() &&
+              (isApprovedCreator() || isCreatorAccessOpen()) &&
+              (!isLicensingEnforced() || hasValidCreatorLeagueLicense() || hasValidOrganizerPass()));
     }
 
     // Multi-tenant Tournament Ownership & Collaboration Helpers
@@ -100,11 +139,17 @@ service cloud.firestore {
 
     function isValidConvenorDoc(data, docId) {
       return data.keys().hasAll(['email', 'addedBy', 'addedAt']) &&
-             data.keys().hasOnly(['email', 'label', 'addedBy', 'addedAt']) &&
+             data.keys().hasOnly(['email', 'label', 'leagueId', 'leagueName', 'role', 'licenseCode', 'paidUnlock', 'unlockedAt', 'addedBy', 'addedAt']) &&
              data.email is string &&
              data.email == docId &&
              data.email.size() <= 128 &&
              (!('label' in data) || (data.label is string && data.label.size() <= 80)) &&
+             (!('leagueId' in data) || (data.leagueId is string && data.leagueId.size() <= 100)) &&
+             (!('leagueName' in data) || (data.leagueName is string && data.leagueName.size() <= 120)) &&
+             (!('role' in data) || (data.role in ['league_admin', 'organizer'])) &&
+             (!('licenseCode' in data) || (data.licenseCode is string && data.licenseCode.size() <= 64)) &&
+             (!('paidUnlock' in data) || data.paidUnlock is bool) &&
+             (!('unlockedAt' in data) || (data.unlockedAt is string && data.unlockedAt.size() <= 64)) &&
              data.addedBy is string &&
              data.addedBy == userEmailLower() &&
              data.addedBy.size() <= 128 &&
@@ -140,6 +185,119 @@ service cloud.firestore {
              data.defaultPlayoffBestOf in [3, 5] &&
              (!('defaultThemePresetId' in data) || (data.defaultThemePresetId is string && data.defaultThemePresetId.size() <= 60)) &&
              data.accessContactNote is string && data.accessContactNote.size() <= 240 &&
+             data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidBillingConfigDoc(data) {
+      return data.keys().hasAll(['defaultAnnualFeeCents', 'defaultPerTournamentFeeCents', 'currency', 'enforceLicensing', 'allowPayAsYouGoInvoicing', 'paymentInstructions', 'updatedAt']) &&
+             data.keys().hasOnly(['defaultAnnualFeeCents', 'defaultPerTournamentFeeCents', 'currency', 'enforceLicensing', 'allowPayAsYouGoInvoicing', 'paymentInstructions', 'updatedAt']) &&
+             data.defaultAnnualFeeCents is int && data.defaultAnnualFeeCents >= 0 && data.defaultAnnualFeeCents <= 100000000 &&
+             data.defaultPerTournamentFeeCents is int && data.defaultPerTournamentFeeCents >= 0 && data.defaultPerTournamentFeeCents <= 10000000 &&
+             data.currency in ['CAD', 'USD'] &&
+             data.enforceLicensing is bool &&
+             data.allowPayAsYouGoInvoicing is bool &&
+             data.paymentInstructions is string && data.paymentInstructions.size() <= 500 &&
+             data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidLeagueDoc(data, docId) {
+      return data.keys().hasAll(['id', 'name', 'shortCode', 'contactEmail', 'billingModel', 'licenseStatus', 'licenseStartsAt', 'licenseExpiresAt', 'annualFeeCents', 'annualFeePaid', 'perTournamentFeeCents', 'tournamentCredits', 'tournamentsCreatedCount', 'unbilledFeesCents', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'name', 'shortCode', 'contactName', 'contactEmail', 'billingModel', 'licenseStatus', 'licenseStartsAt', 'licenseExpiresAt', 'annualFeeCents', 'annualFeePaid', 'perTournamentFeeCents', 'tournamentCredits', 'tournamentsCreatedCount', 'unbilledFeesCents', 'notes', 'createdAt', 'updatedAt']) &&
+             data.id is string && data.id == docId && data.id.size() <= 100 &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+             data.shortCode is string && data.shortCode.size() > 0 && data.shortCode.size() <= 24 &&
+             (!('contactName' in data) || (data.contactName is string && data.contactName.size() <= 100)) &&
+             data.contactEmail is string && data.contactEmail.size() <= 128 && data.contactEmail == data.contactEmail.lower() &&
+             data.billingModel in ['credits', 'invoice'] &&
+             data.licenseStatus in ['active', 'pending', 'expired', 'suspended'] &&
+             data.licenseStartsAt is string && data.licenseStartsAt.size() <= 32 &&
+             data.licenseExpiresAt is string && data.licenseExpiresAt.size() <= 32 &&
+             data.annualFeeCents is int && data.annualFeeCents >= 0 && data.annualFeeCents <= 100000000 &&
+             data.annualFeePaid is bool &&
+             data.perTournamentFeeCents is int && data.perTournamentFeeCents >= 0 && data.perTournamentFeeCents <= 10000000 &&
+             data.tournamentCredits is int && data.tournamentCredits >= 0 && data.tournamentCredits <= 10000 &&
+             data.tournamentsCreatedCount is int && data.tournamentsCreatedCount >= 0 && data.tournamentsCreatedCount <= 100000 &&
+             data.unbilledFeesCents is int && data.unbilledFeesCents >= 0 && data.unbilledFeesCents <= 1000000000 &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             data.createdAt is string && data.createdAt.size() <= 64 &&
+             data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidLeagueUsageUpdate(prev, next) {
+      return prev.licenseStatus == 'active' &&
+             next.diff(prev).affectedKeys().hasOnly(['tournamentCredits', 'tournamentsCreatedCount', 'unbilledFeesCents', 'updatedAt']) &&
+             next.tournamentsCreatedCount == prev.tournamentsCreatedCount + 1 &&
+             ((prev.billingModel == 'credits' &&
+               prev.tournamentCredits >= 1 &&
+               next.tournamentCredits == prev.tournamentCredits - 1 &&
+               next.unbilledFeesCents == prev.unbilledFeesCents) ||
+              (prev.billingModel == 'invoice' &&
+               next.tournamentCredits == prev.tournamentCredits &&
+               next.unbilledFeesCents == prev.unbilledFeesCents + prev.perTournamentFeeCents));
+    }
+
+    function isValidBillingLedgerDoc(data, docId) {
+      return data.keys().hasAll(['id', 'leagueId', 'leagueName', 'entryType', 'description', 'creatorEmail', 'amountCents', 'currency', 'status', 'paymentMethod', 'createdAt']) &&
+             data.keys().hasOnly(['id', 'leagueId', 'leagueName', 'entryType', 'description', 'tournamentId', 'tournamentName', 'creatorEmail', 'amountCents', 'creditsDelta', 'currency', 'status', 'paymentMethod', 'stripeSessionId', 'referenceNote', 'createdAt', 'paidAt']) &&
+             data.id is string && data.id == docId && data.id.size() <= 128 &&
+             data.leagueId is string && data.leagueId.size() > 0 && data.leagueId.size() <= 128 &&
+             data.leagueName is string && data.leagueName.size() > 0 && data.leagueName.size() <= 120 &&
+             data.entryType in ['annual_license', 'tournament_fee', 'credit_pack', 'payment', 'adjustment'] &&
+             data.description is string && data.description.size() > 0 && data.description.size() <= 240 &&
+             (!('tournamentId' in data) || (data.tournamentId is string && data.tournamentId.size() <= 128)) &&
+             (!('tournamentName' in data) || (data.tournamentName is string && data.tournamentName.size() <= 200)) &&
+             data.creatorEmail is string && data.creatorEmail.size() > 0 && data.creatorEmail.size() <= 128 &&
+             data.amountCents is int && data.amountCents >= -100000000 && data.amountCents <= 100000000 &&
+             (!('creditsDelta' in data) || (data.creditsDelta is int && data.creditsDelta >= -1000 && data.creditsDelta <= 10000)) &&
+             data.currency in ['CAD', 'USD'] &&
+             data.status in ['paid', 'unpaid', 'credited', 'waived'] &&
+             data.paymentMethod in ['stripe', 'etransfer', 'invoice_po', 'credit', 'manual'] &&
+             (!('stripeSessionId' in data) || (data.stripeSessionId is string && data.stripeSessionId.size() <= 200)) &&
+             (!('referenceNote' in data) || (data.referenceNote is string && data.referenceNote.size() <= 240)) &&
+             data.createdAt is string && data.createdAt.size() <= 64 &&
+             (!('paidAt' in data) || (data.paidAt is string && data.paidAt.size() <= 64));
+    }
+
+    function isValidBillingRequestDoc(data, docId) {
+      return data.keys().hasAll(['id', 'requesterEmail', 'requesterUid', 'leagueName', 'requestType', 'creditsRequested', 'amountCents', 'currency', 'paymentMethod', 'status', 'createdAt']) &&
+             data.keys().hasOnly(['id', 'requesterEmail', 'requesterUid', 'leagueId', 'leagueName', 'licenseCode', 'requestType', 'creditsRequested', 'amountCents', 'currency', 'paymentMethod', 'referenceNote', 'stripeSessionId', 'status', 'createdAt', 'resolvedAt', 'resolvedBy']) &&
+             data.id is string && data.id == docId && data.id.size() <= 128 &&
+             data.requesterEmail is string && data.requesterEmail.size() >= 3 && data.requesterEmail.size() <= 128 &&
+             data.requesterUid is string && data.requesterUid.size() > 0 && data.requesterUid.size() <= 128 &&
+             (!('leagueId' in data) || (data.leagueId is string && data.leagueId.size() <= 128)) &&
+             data.leagueName is string && data.leagueName.size() > 0 && data.leagueName.size() <= 120 &&
+             (!('licenseCode' in data) || (data.licenseCode is string && data.licenseCode.size() <= 64)) &&
+             data.requestType in ['organizer_unlock', 'new_league', 'annual_renewal', 'credit_pack', 'invoice_payment'] &&
+             data.creditsRequested is int && data.creditsRequested >= 0 && data.creditsRequested <= 10000 &&
+             data.amountCents is int && data.amountCents >= 0 && data.amountCents <= 100000000 &&
+             data.currency in ['CAD', 'USD'] &&
+             data.paymentMethod in ['etransfer', 'invoice_po', 'cheque', 'stripe'] &&
+             (!('referenceNote' in data) || (data.referenceNote is string && data.referenceNote.size() <= 400)) &&
+             (!('stripeSessionId' in data) || (data.stripeSessionId is string && data.stripeSessionId.size() <= 200)) &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             data.createdAt is string && data.createdAt.size() <= 64 &&
+             (!('resolvedAt' in data) || (data.resolvedAt is string && data.resolvedAt.size() <= 64)) &&
+             (!('resolvedBy' in data) || (data.resolvedBy is string && data.resolvedBy.size() <= 128));
+    }
+
+    function isValidLicenseCodeDoc(data, codeId) {
+      return data.keys().hasAll(['code', 'label', 'feeCents', 'creditsPerRedemption', 'maxRedemptions', 'redemptionsCount', 'isActive', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['code', 'label', 'leagueId', 'leagueName', 'feeCents', 'creditsPerRedemption', 'maxRedemptions', 'redemptionsCount', 'expiresAt', 'isActive', 'createdAt', 'updatedAt']) &&
+             data.code is string &&
+             data.code == codeId &&
+             data.code == data.code.upper() &&
+             data.code.size() >= 3 &&
+             data.code.size() <= 64 &&
+             data.label is string && data.label.size() > 0 && data.label.size() <= 120 &&
+             (!('leagueId' in data) || (data.leagueId is string && data.leagueId.size() <= 100)) &&
+             (!('leagueName' in data) || (data.leagueName is string && data.leagueName.size() <= 120)) &&
+             data.feeCents is int && data.feeCents >= 0 && data.feeCents <= 10000000 &&
+             data.creditsPerRedemption is int && data.creditsPerRedemption >= 0 && data.creditsPerRedemption <= 1000 &&
+             data.maxRedemptions is int && data.maxRedemptions >= 0 && data.maxRedemptions <= 100000 &&
+             data.redemptionsCount is int && data.redemptionsCount >= 0 && data.redemptionsCount <= 100000 &&
+             (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 32)) &&
+             data.isActive is bool &&
+             data.createdAt is string && data.createdAt.size() <= 64 &&
              data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
@@ -242,15 +400,20 @@ service cloud.firestore {
       allow get: if true;
     }
 
-    // Global platform & creator access settings (non-PII singleton configs controlled exclusively by Main Site Admin)
+    // Global platform, creator access, and billing settings (controlled exclusively by Main Site Admin)
     match /app_settings/{settingId} {
-      allow get: if settingId == 'creator_access' || settingId == 'site_defaults';
+      allow get: if settingId == 'creator_access' ||
+                    settingId == 'site_defaults' ||
+                    settingId == 'billing_config';
       allow list: if false;
       allow create, update: if isSuperAdmin() &&
                                ((settingId == 'creator_access' && isValidCreatorAccessDoc(incoming())) ||
-                                (settingId == 'site_defaults' && isValidSiteDefaultsDoc(incoming())));
+                                (settingId == 'site_defaults' && isValidSiteDefaultsDoc(incoming())) ||
+                                (settingId == 'billing_config' && isValidBillingConfigDoc(incoming())));
       allow delete: if isSuperAdmin() &&
-                       (settingId == 'creator_access' || settingId == 'site_defaults');
+                       (settingId == 'creator_access' ||
+                        settingId == 'site_defaults' ||
+                        settingId == 'billing_config');
     }
 
     // Approved tournament creators allowlist (strictly isolated PII: only Super Admin lists/manages; user can check own doc)
@@ -267,8 +430,89 @@ service cloud.firestore {
                        isValidConvenorDoc(incoming(), creatorEmail) &&
                        incoming().email == existing().email &&
                        incoming().addedBy == existing().addedBy &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['label', 'addedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['label', 'leagueId', 'leagueName', 'role', 'licenseCode', 'paidUnlock', 'unlockedAt', 'addedAt']);
       allow delete: if isSuperAdmin() && isValidConvenorId(creatorEmail);
+    }
+
+    // Organizer licensing codes: Super Admin manages and lists all; signed-in organizers can only fetch an exact code ID
+    match /license_codes/{codeId} {
+      allow get: if isValidId(codeId) && isSignedIn();
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() &&
+                       isValidId(codeId) &&
+                       isValidLicenseCodeDoc(incoming(), codeId);
+      allow update: if isSuperAdmin() &&
+                       isValidId(codeId) &&
+                       isValidLicenseCodeDoc(incoming(), codeId) &&
+                       incoming().code == existing().code &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isSuperAdmin() && isValidId(codeId);
+    }
+
+    // Licensed athletic leagues/organizations (OFSAA, OVA, etc.)
+    match /leagues/{leagueId} {
+      allow get: if isValidId(leagueId) &&
+                    isSignedIn() &&
+                    (isSuperAdmin() ||
+                     isUserInLeague(leagueId) ||
+                     (resource != null && existing().contactEmail == userEmailLower()));
+      allow list: if isSuperAdmin() ||
+                     (isSignedIn() && resource.data.contactEmail == userEmailLower());
+      allow create: if isSuperAdmin() &&
+                       isValidId(leagueId) &&
+                       isValidLeagueDoc(incoming(), leagueId);
+      allow update: if isSignedIn() &&
+                       isValidId(leagueId) &&
+                       isValidLeagueDoc(incoming(), leagueId) &&
+                       incoming().id == existing().id &&
+                       incoming().createdAt == existing().createdAt &&
+                       (isSuperAdmin() ||
+                        (isUserInLeague(leagueId) && isValidLeagueUsageUpdate(existing(), incoming())));
+      allow delete: if isSuperAdmin() && isValidId(leagueId);
+    }
+
+    // Billing ledger for league annual licenses, per-tournament usage fees, credit packs, and payments
+    match /billing_ledger/{entryId} {
+      allow get: if isValidId(entryId) &&
+                    isSignedIn() &&
+                    (isSuperAdmin() || existing().creatorEmail == userEmailLower());
+      allow list: if isSignedIn() &&
+                     (isSuperAdmin() || resource.data.creatorEmail == userEmailLower());
+      allow create: if isSignedIn() &&
+                       isValidId(entryId) &&
+                       isValidBillingLedgerDoc(incoming(), entryId) &&
+                       (isSuperAdmin() ||
+                        (incoming().creatorEmail == userEmailLower() &&
+                         incoming().entryType == 'tournament_fee' &&
+                         incoming().status in ['unpaid', 'credited']));
+      allow update: if isSuperAdmin() &&
+                       isValidId(entryId) &&
+                       isValidBillingLedgerDoc(incoming(), entryId) &&
+                       incoming().id == existing().id &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isSuperAdmin() && isValidId(entryId);
+    }
+
+    // Organizer requests for new league licenses, annual renewals, credit packs, or invoice settlements
+    match /billing_requests/{requestId} {
+      allow get: if isValidId(requestId) &&
+                    isSignedIn() &&
+                    (isSuperAdmin() || existing().requesterUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (isSuperAdmin() || resource.data.requesterUid == request.auth.uid);
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       isValidBillingRequestDoc(incoming(), requestId) &&
+                       incoming().requesterUid == request.auth.uid &&
+                       incoming().requesterEmail == userEmailLower() &&
+                       incoming().status == 'pending';
+      allow update: if isSuperAdmin() &&
+                       isValidId(requestId) &&
+                       isValidBillingRequestDoc(incoming(), requestId) &&
+                       incoming().id == existing().id &&
+                       incoming().requesterUid == existing().requesterUid &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isSuperAdmin() && isValidId(requestId);
     }
 
     // Legacy co-convenor allowlist (preserved for legacy flagship tournament compatibility)

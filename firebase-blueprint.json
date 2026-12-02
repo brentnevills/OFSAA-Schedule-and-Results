@@ -209,10 +209,39 @@
           "description": "Optional organization or role label",
           "maxLength": 80
         },
+        "leagueId": {
+          "type": "string",
+          "description": "Optional league organization ID (e.g. ofsaa, ova) tied to this organizer",
+          "maxLength": 100
+        },
+        "leagueName": {
+          "type": "string",
+          "description": "Display name of the organizer's league",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["league_admin", "organizer"],
+          "description": "Organizer role within the assigned league"
+        },
+        "licenseCode": {
+          "type": "string",
+          "description": "Licensing code used to unlock tournament creation",
+          "maxLength": 64
+        },
+        "paidUnlock": {
+          "type": "boolean",
+          "description": "Whether the organizer fee was verified and paid to unlock creation access"
+        },
+        "unlockedAt": {
+          "type": "string",
+          "description": "ISO timestamp when organizer pass was unlocked",
+          "maxLength": 64
+        },
         "addedBy": {
           "type": "string",
           "format": "email",
-          "description": "Super Admin email who granted creator access",
+          "description": "Main Site Admin email who granted creator access",
           "maxLength": 128
         },
         "addedAt": {
@@ -304,6 +333,176 @@
         "accessContactNote",
         "updatedAt"
       ]
+    },
+    "BillingConfigSettings": {
+      "title": "BillingConfigSettings",
+      "description": "Platform default annual league license fee, per-tournament fee, and enforcement rules managed by Main Site Admin",
+      "type": "object",
+      "properties": {
+        "defaultAnnualFeeCents": { "type": "number", "description": "Default annual license fee in cents" },
+        "defaultPerTournamentFeeCents": { "type": "number", "description": "Default per-tournament fee in cents" },
+        "currency": { "type": "string", "enum": ["CAD", "USD"] },
+        "enforceLicensing": { "type": "boolean" },
+        "allowPayAsYouGoInvoicing": { "type": "boolean" },
+        "paymentInstructions": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "defaultAnnualFeeCents",
+        "defaultPerTournamentFeeCents",
+        "currency",
+        "enforceLicensing",
+        "allowPayAsYouGoInvoicing",
+        "paymentInstructions",
+        "updatedAt"
+      ]
+    },
+    "LeagueOrganization": {
+      "title": "LeagueOrganization",
+      "description": "Licensed league or association (e.g. OFSAA, OVA) with annual licensing and per-tournament fees",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "name": { "type": "string", "maxLength": 120 },
+        "shortCode": { "type": "string", "maxLength": 24 },
+        "contactName": { "type": "string", "maxLength": 100 },
+        "contactEmail": { "type": "string", "format": "email", "maxLength": 128 },
+        "billingModel": { "type": "string", "enum": ["credits", "invoice"] },
+        "licenseStatus": { "type": "string", "enum": ["active", "pending", "expired", "suspended"] },
+        "licenseStartsAt": { "type": "string", "maxLength": 32 },
+        "licenseExpiresAt": { "type": "string", "maxLength": 32 },
+        "annualFeeCents": { "type": "number" },
+        "annualFeePaid": { "type": "boolean" },
+        "perTournamentFeeCents": { "type": "number" },
+        "tournamentCredits": { "type": "number" },
+        "tournamentsCreatedCount": { "type": "number" },
+        "unbilledFeesCents": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "name",
+        "shortCode",
+        "contactEmail",
+        "billingModel",
+        "licenseStatus",
+        "licenseStartsAt",
+        "licenseExpiresAt",
+        "annualFeeCents",
+        "annualFeePaid",
+        "perTournamentFeeCents",
+        "tournamentCredits",
+        "tournamentsCreatedCount",
+        "unbilledFeesCents",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BillingLedgerEntry": {
+      "title": "BillingLedgerEntry",
+      "description": "Fee ledger entry for league annual licenses, per-tournament usage charges, credit packs, and payments",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "leagueId": { "type": "string", "maxLength": 128 },
+        "leagueName": { "type": "string", "maxLength": 120 },
+        "entryType": { "type": "string", "enum": ["annual_license", "tournament_fee", "credit_pack", "payment", "adjustment"] },
+        "description": { "type": "string", "maxLength": 240 },
+        "tournamentId": { "type": "string", "maxLength": 128 },
+        "tournamentName": { "type": "string", "maxLength": 200 },
+        "creatorEmail": { "type": "string", "format": "email", "maxLength": 128 },
+        "amountCents": { "type": "number" },
+        "creditsDelta": { "type": "number" },
+        "currency": { "type": "string", "enum": ["CAD", "USD"] },
+        "status": { "type": "string", "enum": ["paid", "unpaid", "credited", "waived"] },
+        "paymentMethod": { "type": "string", "enum": ["stripe", "etransfer", "invoice_po", "credit", "manual"] },
+        "stripeSessionId": { "type": "string", "maxLength": 200 },
+        "referenceNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "paidAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "leagueId",
+        "leagueName",
+        "entryType",
+        "description",
+        "creatorEmail",
+        "amountCents",
+        "currency",
+        "status",
+        "paymentMethod",
+        "createdAt"
+      ]
+    },
+    "BillingRequest": {
+      "title": "BillingRequest",
+      "description": "Organizer or league administrator request for creation unlock via licensing code, annual license activation, credit pack purchase, or invoice settlement",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "requesterEmail": { "type": "string", "format": "email", "maxLength": 128 },
+        "requesterUid": { "type": "string", "maxLength": 128 },
+        "leagueId": { "type": "string", "maxLength": 128 },
+        "leagueName": { "type": "string", "maxLength": 120 },
+        "licenseCode": { "type": "string", "maxLength": 64 },
+        "requestType": { "type": "string", "enum": ["organizer_unlock", "new_league", "annual_renewal", "credit_pack", "invoice_payment"] },
+        "creditsRequested": { "type": "number" },
+        "amountCents": { "type": "number" },
+        "currency": { "type": "string", "enum": ["CAD", "USD"] },
+        "paymentMethod": { "type": "string", "enum": ["etransfer", "invoice_po", "cheque", "stripe"] },
+        "referenceNote": { "type": "string", "maxLength": 400 },
+        "stripeSessionId": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "resolvedAt": { "type": "string", "maxLength": 64 },
+        "resolvedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": [
+        "id",
+        "requesterEmail",
+        "requesterUid",
+        "leagueName",
+        "requestType",
+        "creditsRequested",
+        "amountCents",
+        "currency",
+        "paymentMethod",
+        "status",
+        "createdAt"
+      ]
+    },
+    "LicenseCode": {
+      "title": "LicenseCode",
+      "description": "Admin-issued licensing code paired with the default organizer fee required to unlock tournament creation",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 64 },
+        "label": { "type": "string", "maxLength": 120 },
+        "leagueId": { "type": "string", "maxLength": 100 },
+        "leagueName": { "type": "string", "maxLength": 120 },
+        "feeCents": { "type": "number" },
+        "creditsPerRedemption": { "type": "number" },
+        "maxRedemptions": { "type": "number" },
+        "redemptionsCount": { "type": "number" },
+        "expiresAt": { "type": "string", "maxLength": 32 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "code",
+        "label",
+        "feeCents",
+        "creditsPerRedemption",
+        "maxRedemptions",
+        "redemptionsCount",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -313,11 +512,27 @@
     },
     "/tournament_creators/{creatorEmail}": {
       "schema": "TournamentCreator",
-      "description": "Approved tournament creators managed exclusively by the Main Site Admin"
+      "description": "Approved tournament creators (and paid organizer passes) managed exclusively by the Main Site Admin"
+    },
+    "/license_codes/{codeId}": {
+      "schema": "LicenseCode",
+      "description": "Organizer licensing codes managed exclusively by Main Site Admin; single-doc exact lookup allowed for verified signed-in organizers"
+    },
+    "/leagues/{leagueId}": {
+      "schema": "LeagueOrganization",
+      "description": "Licensed athletic leagues/associations with annual license tracking and per-tournament fee plans"
+    },
+    "/billing_ledger/{entryId}": {
+      "schema": "BillingLedgerEntry",
+      "description": "Financial ledger of annual licenses, per-tournament charges, credit packs, and payments"
+    },
+    "/billing_requests/{requestId}": {
+      "schema": "BillingRequest",
+      "description": "Organizer/league requests for licensing-code creation unlocks, annual licenses, or tournament credit packs"
     },
     "/app_settings/{settingId}": {
       "schema": "CreatorAccessSettings",
-      "description": "Global site settings (creator_access & site_defaults) managed exclusively by the Main Site Admin"
+      "description": "Global site settings (creator_access, site_defaults, billing_config) managed exclusively by the Main Site Admin"
     },
     "/convenors/{convenorEmail}": {
       "schema": "Convenor",
