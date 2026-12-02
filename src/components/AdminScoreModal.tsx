@@ -36,7 +36,7 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
   onClose,
   onSaved,
 }) => {
-  const { resetMatchScore, updateMatch, teamsMap, tournament } = useTournament();
+  const { resetMatchScore, updateMatch, teamsMap, tournament, isPreviewMode } = useTournament();
 
   const dayOptions =
     tournament.dayLabels && tournament.dayLabels.length > 0
@@ -120,7 +120,7 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
     setMatchMode(isRegulationMatchDecided ? 'final' : 'in_progress');
   }, [isRegulationMatchDecided, userPinnedMode, match?.id]);
 
-  if (!match) return null;
+  if (!match || isPreviewMode) return null;
 
   const handleChangeBestOf = (nextBestOf: 3 | 5) => {
     setBestOf(nextBestOf);

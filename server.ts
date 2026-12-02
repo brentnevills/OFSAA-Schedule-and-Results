@@ -295,6 +295,7 @@ function isAllowedRedirectUrl(candidate: unknown, req: Request): string | null {
 }
 
 const VALID_BILLING_REQUEST_TYPES = new Set([
+  'individual_tournament',
   'organizer_unlock',
   'new_league',
   'annual_renewal',
@@ -378,6 +379,10 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
     typeof billingCfgDoc?.defaultPerTournamentFeeCents === 'number'
       ? billingCfgDoc.defaultPerTournamentFeeCents
       : 2500;
+  const defaultIndividualCents =
+    typeof billingCfgDoc?.defaultIndividualTournamentFeeCents === 'number'
+      ? billingCfgDoc.defaultIndividualTournamentFeeCents
+      : 5000;
   const authoritativeCurrency =
     billingCfgDoc?.currency === 'USD'
       ? 'USD'
@@ -394,7 +399,10 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
   let authoritativeAmountCents = 0;
   let resolvedIncludesAllTournaments = false;
 
-  if (cleanRequestType === 'organizer_unlock') {
+  if (cleanRequestType === 'individual_tournament') {
+    safeCredits = Math.max(1, Math.min(25, safeCredits || 1));
+    authoritativeAmountCents = safeCredits * defaultIndividualCents;
+  } else if (cleanRequestType === 'organizer_unlock') {
     if (!cleanLicenseCode || cleanLicenseCode.length < 3) {
       return res.status(400).json({ error: 'A valid licensing code is required.' });
     }

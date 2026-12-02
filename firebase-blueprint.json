@@ -358,7 +358,8 @@
       "properties": {
         "defaultAnnualFeeCents": { "type": "number", "description": "Default solo annual organization license fee in cents" },
         "defaultAllAccessFeeCents": { "type": "number", "description": "Additional annual fee in cents granting all tournaments in an organization included access" },
-        "defaultPerTournamentFeeCents": { "type": "number", "description": "Default per-tournament fee in cents" },
+        "defaultPerTournamentFeeCents": { "type": "number", "description": "Default per-tournament fee in cents for licensed organizations or codes" },
+        "defaultIndividualTournamentFeeCents": { "type": "number", "description": "Higher per-tournament fee in cents for individual tournaments without an organization license" },
         "currency": { "type": "string", "enum": ["CAD", "USD"] },
         "enforceLicensing": { "type": "boolean" },
         "allowPayAsYouGoInvoicing": { "type": "boolean" },
@@ -468,7 +469,7 @@
         "leagueId": { "type": "string", "maxLength": 128 },
         "leagueName": { "type": "string", "maxLength": 120 },
         "licenseCode": { "type": "string", "maxLength": 64 },
-        "requestType": { "type": "string", "enum": ["organizer_unlock", "new_league", "annual_renewal", "upgrade_all_access", "credit_pack", "invoice_payment"] },
+        "requestType": { "type": "string", "enum": ["individual_tournament", "organizer_unlock", "new_league", "annual_renewal", "upgrade_all_access", "credit_pack", "invoice_payment"] },
         "includesAllTournaments": { "type": "boolean" },
         "creditsRequested": { "type": "number" },
         "amountCents": { "type": "number" },

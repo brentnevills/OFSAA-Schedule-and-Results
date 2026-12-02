@@ -241,10 +241,11 @@ service cloud.firestore {
 
     function isValidBillingConfigDoc(data) {
       return data.keys().hasAll(['defaultAnnualFeeCents', 'defaultPerTournamentFeeCents', 'currency', 'enforceLicensing', 'allowPayAsYouGoInvoicing', 'paymentInstructions', 'updatedAt']) &&
-             data.keys().hasOnly(['defaultAnnualFeeCents', 'defaultAllAccessFeeCents', 'defaultPerTournamentFeeCents', 'currency', 'enforceLicensing', 'allowPayAsYouGoInvoicing', 'paymentInstructions', 'updatedAt']) &&
+             data.keys().hasOnly(['defaultAnnualFeeCents', 'defaultAllAccessFeeCents', 'defaultPerTournamentFeeCents', 'defaultIndividualTournamentFeeCents', 'currency', 'enforceLicensing', 'allowPayAsYouGoInvoicing', 'paymentInstructions', 'updatedAt']) &&
              data.defaultAnnualFeeCents is int && data.defaultAnnualFeeCents >= 0 && data.defaultAnnualFeeCents <= 100000000 &&
              (!('defaultAllAccessFeeCents' in data) || (data.defaultAllAccessFeeCents is int && data.defaultAllAccessFeeCents >= 0 && data.defaultAllAccessFeeCents <= 100000000)) &&
              data.defaultPerTournamentFeeCents is int && data.defaultPerTournamentFeeCents >= 0 && data.defaultPerTournamentFeeCents <= 10000000 &&
+             (!('defaultIndividualTournamentFeeCents' in data) || (data.defaultIndividualTournamentFeeCents is int && data.defaultIndividualTournamentFeeCents >= 0 && data.defaultIndividualTournamentFeeCents <= 10000000)) &&
              data.currency in ['CAD', 'USD'] &&
              data.enforceLicensing is bool &&
              data.allowPayAsYouGoInvoicing is bool &&

@@ -135,6 +135,9 @@ export const SiteAdminSettingsPage: React.FC = () => {
   const [perTournamentDollars, setPerTournamentDollars] = useState<string>(() =>
     (billingConfig.defaultPerTournamentFeeCents / 100).toFixed(2)
   );
+  const [individualFeeDollars, setIndividualFeeDollars] = useState<string>(() =>
+    ((billingConfig.defaultIndividualTournamentFeeCents ?? DEFAULT_BILLING_CONFIG.defaultIndividualTournamentFeeCents) / 100).toFixed(2)
+  );
   const [billingCurrency, setBillingCurrency] = useState<BillingCurrency>(billingConfig.currency);
   const [enforceLicensing, setEnforceLicensing] = useState<boolean>(billingConfig.enforceLicensing);
   const [allowPayAsYouGoInvoicing, setAllowPayAsYouGoInvoicing] = useState<boolean>(
@@ -152,6 +155,9 @@ export const SiteAdminSettingsPage: React.FC = () => {
       ((billingConfig.defaultAllAccessFeeCents ?? DEFAULT_BILLING_CONFIG.defaultAllAccessFeeCents) / 100).toFixed(2)
     );
     setPerTournamentDollars((billingConfig.defaultPerTournamentFeeCents / 100).toFixed(2));
+    setIndividualFeeDollars(
+      ((billingConfig.defaultIndividualTournamentFeeCents ?? DEFAULT_BILLING_CONFIG.defaultIndividualTournamentFeeCents) / 100).toFixed(2)
+    );
     setBillingCurrency(billingConfig.currency);
     setEnforceLicensing(billingConfig.enforceLicensing);
     setAllowPayAsYouGoInvoicing(billingConfig.allowPayAsYouGoInvoicing);
@@ -427,10 +433,12 @@ export const SiteAdminSettingsPage: React.FC = () => {
     const annualCents = Math.max(0, Math.round((parseFloat(annualFeeDollars) || 0) * 100));
     const allAccessCents = Math.max(0, Math.round((parseFloat(allAccessFeeDollars) || 0) * 100));
     const perTournCents = Math.max(0, Math.round((parseFloat(perTournamentDollars) || 0) * 100));
+    const individualCents = Math.max(0, Math.round((parseFloat(individualFeeDollars) || 0) * 100));
     const res = await saveBillingConfig({
       defaultAnnualFeeCents: annualCents,
       defaultAllAccessFeeCents: allAccessCents,
       defaultPerTournamentFeeCents: perTournCents,
+      defaultIndividualTournamentFeeCents: individualCents,
       currency: billingCurrency,
       enforceLicensing,
       allowPayAsYouGoInvoicing,
@@ -438,7 +446,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
     });
     setIsSavingBillingCfg(false);
     if (res.ok) {
-      setBillingMsg({ text: 'Saved annual licensing, all-tournaments add-on & per-tournament fee schedule.' });
+      setBillingMsg({ text: 'Saved organization licensing, individual pass & per-tournament fee schedule.' });
     } else {
       setBillingMsg({ text: res.error || 'Failed to save billing schedule.', error: true });
     }
@@ -1345,29 +1353,31 @@ export const SiteAdminSettingsPage: React.FC = () => {
         {/* SECTION 2: LEAGUES & FEE BILLING */}
         {activeSection === 'billing' && (
           <div className="space-y-6">
-            {/* Platform Hosting & Two-Tier Organization Fee Callout */}
-            <section className="bg-sky-50/80 border border-sky-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
+            {/* Platform Hosting & Licensing Tiers Callout */}
+            <section className="bg-sky-50/80 border border-sky-200 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs">
               <div className="space-y-1">
                 <div className="font-display text-sm font-bold text-[#0b2341]">
-                  Organization Licensing Tiers · Firebase Charges Covered by Site Owner
+                  Organization &amp; Individual Licensing Tiers · Firebase Charges Covered by Site Owner
                 </div>
                 <p className="text-slate-700 leading-relaxed max-w-3xl">
-                  <strong>1) Solo Organization License</strong> covers organization access only—each tournament created in that organization must still pay the per-tournament fee.{' '}
-                  <strong>2) Organization + All-Tournaments Access</strong> includes an additional annual fee so every tournament in the organization receives included access ($0 per event).
+                  <strong>1) Individual Tournament Pass (No Org License)</strong> lets organizers without an organization license purchase single-event access at the higher individual rate.{' '}
+                  <strong>2) Solo Organization License</strong> covers organization access with lower per-event fees.{' '}
+                  <strong>3) Organization + All-Tournaments Access</strong> includes all organization events ($0 per event).
                 </p>
               </div>
               <div className="shrink-0 bg-white border border-sky-200 rounded-xl px-4 py-2.5 text-right">
                 <div className="text-[10px] font-bold uppercase text-slate-500">Default Schedule</div>
                 <div className="font-mono font-bold text-slate-900 mt-0.5">
-                  {formatCurrencyCents(billingConfig.defaultAnnualFeeCents, billingConfig.currency)}/yr
-                  {' · +'}
+                  Individual:{' '}
                   {formatCurrencyCents(
-                    billingConfig.defaultAllAccessFeeCents ?? DEFAULT_BILLING_CONFIG.defaultAllAccessFeeCents,
+                    billingConfig.defaultIndividualTournamentFeeCents ??
+                      DEFAULT_BILLING_CONFIG.defaultIndividualTournamentFeeCents,
                     billingConfig.currency
-                  )}{' '}
-                  All-Events
-                  {' · '}
-                  {formatCurrencyCents(billingConfig.defaultPerTournamentFeeCents, billingConfig.currency)}/event
+                  )}
+                  /event · Code:{' '}
+                  {formatCurrencyCents(billingConfig.defaultPerTournamentFeeCents, billingConfig.currency)}
+                  /event · Org:{' '}
+                  {formatCurrencyCents(billingConfig.defaultAnnualFeeCents, billingConfig.currency)}/yr
                 </div>
               </div>
             </section>
@@ -1485,10 +1495,25 @@ export const SiteAdminSettingsPage: React.FC = () => {
               </div>
 
               <form onSubmit={handleSaveBillingConfig} className="space-y-4 text-xs">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   <div>
                     <label className="font-bold text-slate-700 block mb-1.5">
-                      Default Organizer Fee ($)
+                      Individual Pass (No Org) ($)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      required
+                      value={individualFeeDollars}
+                      onChange={(e) => setIndividualFeeDollars(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-mono tabular-nums font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1.5">
+                      Org / Code Per-Event Fee ($)
                     </label>
                     <input
                       type="number"
@@ -1545,7 +1570,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
                     </select>
                   </div>
 
-                  <div className="flex items-end pb-1.5">
+                  <div className="flex items-end pb-2">
                     <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-700">
                       <input
                         type="checkbox"
@@ -1921,6 +1946,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
                     {visibleRequests.map((req) => {
                       const isPending = req.status === 'pending';
                       const isUnlockReq = req.requestType === 'organizer_unlock';
+                      const isIndividualReq = req.requestType === 'individual_tournament';
                       return (
                         <div
                           key={req.id}
@@ -1932,7 +1958,9 @@ export const SiteAdminSettingsPage: React.FC = () => {
                                 {req.leagueName}
                               </span>
                               <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold uppercase text-[10px]">
-                                {isUnlockReq
+                                {isIndividualReq
+                                  ? 'Individual Pass (No Org)'
+                                  : isUnlockReq
                                   ? 'Creation Unlock'
                                   : req.requestType === 'upgrade_all_access'
                                   ? 'All-Tournaments Upgrade'
@@ -1985,7 +2013,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
                               {req.creditsRequested > 0 && !isUnlockReq && (
                                 <>
                                   <span aria-hidden="true">·</span>
-                                  <span>+{req.creditsRequested} tournament credits</span>
+                                  <span>+{req.creditsRequested} tournament credit{req.creditsRequested === 1 ? '' : 's'}</span>
                                 </>
                               )}
                               <span aria-hidden="true">·</span>
@@ -2011,7 +2039,9 @@ export const SiteAdminSettingsPage: React.FC = () => {
                               >
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                                 <span>
-                                  {isUnlockReq ? 'Approve Fee & Grant Access' : 'Approve & Credit'}
+                                  {isUnlockReq || isIndividualReq
+                                    ? 'Approve Fee & Grant Access'
+                                    : 'Approve & Credit'}
                                 </span>
                               </button>
                               <button

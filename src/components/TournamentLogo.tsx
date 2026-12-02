@@ -26,15 +26,23 @@ export const TournamentLogo: React.FC<TournamentLogoProps> = ({ size = 'md', cla
     );
   }
 
+  const initials =
+    (tournament.name || 'SB')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0] || '')
+      .join('')
+      .toUpperCase() || 'SB';
+
   return (
     <div
-      className={`${sizeClass} shrink-0 rounded-xl bg-white border border-slate-200 flex items-center justify-center overflow-hidden shadow-md ${className}`}
+      aria-label={`${tournament.name} emblem`}
+      className={`${sizeClass} shrink-0 rounded-xl bg-white/15 border-2 border-t-accent text-t-primary-fg flex items-center justify-center font-display font-extrabold tracking-tight ${
+        size === 'sm' ? 'text-xs' : size === 'lg' ? 'text-lg' : 'text-sm'
+      } ${className}`}
     >
-      <img
-        src="/assets/aistudio/image_af891be9.png"
-        alt="ScoreBox logo"
-        className="w-full h-full object-contain scale-115"
-      />
+      {initials}
     </div>
   );
 };

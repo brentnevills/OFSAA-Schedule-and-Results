@@ -39,13 +39,11 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
       return (
         <div className="min-h-screen bg-[#0b2341] text-white flex items-center justify-center p-4 font-sans">
           <div className="max-w-md w-full bg-white text-slate-800 rounded-2xl p-6 shadow-2xl border-t-4 border-sky-400 text-center">
-            <div className="w-20 h-14 mx-auto mb-4 bg-white rounded-xl flex items-center justify-center border border-slate-200 overflow-hidden shadow-xs">
-              <img
-                src="/assets/aistudio/image_af891be9.png"
-                alt="ScoreBox"
-                className="w-full h-full object-contain scale-115"
-              />
-            </div>
+            <img
+              src="/assets/aistudio/image_af891be9.png"
+              alt="ScoreBox"
+              className="h-11 w-auto mx-auto mb-3 object-contain"
+            />
             <h2 className="text-xl font-black text-[#0b2341] mb-2">
               ScoreBox
             </h2>

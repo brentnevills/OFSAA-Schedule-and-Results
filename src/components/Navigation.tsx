@@ -24,7 +24,8 @@ interface NavigationProps {
 }
 
 export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab }) => {
-  const { tournament, isAdmin } = useTournament();
+  const { tournament, isAdmin, isPreviewMode, exitTournamentPreview, goHome, siteDefaults } =
+    useTournament();
   const formatMode =
     tournament.structureConfig?.formatMode ||
     (tournament.format === '20-team' || tournament.format === '16-team'
@@ -51,7 +52,7 @@ export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab 
 
   tabs.push({
     key: 'schedule',
-    label: 'Schedule & Scores',
+    label: isPreviewMode ? 'Schedule (Setup)' : 'Schedule & Scores',
     icon: <CalendarDays className="w-4 h-4" />,
   });
 
@@ -82,7 +83,7 @@ export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab 
     icon: <FileText className="w-4 h-4" />,
   });
 
-  if (isAdmin) {
+  if (isAdmin && !isPreviewMode) {
     tabs.push({
       key: 'admin',
       label: 'Convenor Studio',
@@ -91,9 +92,9 @@ export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab 
   }
 
   return (
-    <nav className="bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs sticky top-[52px] sm:top-[58px] z-20">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex space-x-1 sm:space-x-2 overflow-x-auto py-2.5 no-scrollbar">
+    <nav className="bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs sticky top-0 z-30">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+        <div className="flex space-x-1 sm:space-x-2 overflow-x-auto py-2.5 no-scrollbar min-w-0">
           {tabs.map((tab) => {
             const isActive = activeTab === tab.key;
             const isConvenorTab = tab.key === 'admin';
@@ -119,6 +120,22 @@ export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab 
             );
           })}
         </div>
+
+        <button
+          type="button"
+          onClick={() => (isPreviewMode ? exitTournamentPreview() : goHome())}
+          className="hidden lg:flex items-center gap-2 pl-4 border-l border-slate-200 shrink-0 hover:opacity-80 transition-opacity"
+          title={isPreviewMode ? 'Back to Create Studio' : 'Powered by ScoreBox'}
+        >
+          <img
+            src="/assets/aistudio/image_af891be9.png"
+            alt="ScoreBox logo"
+            className="h-5 w-auto object-contain shrink-0"
+          />
+          <span className="font-display text-xs font-extrabold tracking-tight text-[#0b2341]">
+            {siteDefaults.hubTitle || 'ScoreBox'}
+          </span>
+        </button>
       </div>
     </nav>
   );

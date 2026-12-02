@@ -8,6 +8,7 @@ export interface BillingConfigSettings {
   defaultAnnualFeeCents: number;
   defaultAllAccessFeeCents: number;
   defaultPerTournamentFeeCents: number;
+  defaultIndividualTournamentFeeCents: number;
   currency: BillingCurrency;
   enforceLicensing: boolean;
   allowPayAsYouGoInvoicing: boolean;
@@ -75,6 +76,7 @@ export interface BillingLedgerEntry {
 }
 
 export type BillingRequestType =
+  | 'individual_tournament'
   | 'organizer_unlock'
   | 'new_league'
   | 'annual_renewal'

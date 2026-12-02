@@ -106,17 +106,18 @@ export interface ApprovedCreator {
 }
 
 export type CreatorAccessMode = 'allowlist' | 'open';
-export type HomeViewMode = 'hub' | 'site-admin';
+export type HomeViewMode = 'hub' | 'design' | 'site-admin';
 
 export const DEFAULT_BILLING_CONFIG: BillingConfigSettings = {
   defaultAnnualFeeCents: 25000,
   defaultAllAccessFeeCents: 25000,
   defaultPerTournamentFeeCents: 2500,
+  defaultIndividualTournamentFeeCents: 5000,
   currency: 'CAD',
   enforceLicensing: true,
   allowPayAsYouGoInvoicing: true,
   paymentInstructions:
-    'Platform & Firebase hosting charges are included by the site owner. Pay online by card, send Interac e-Transfer to brent.nevills@gmail.com, or email brent.nevills@gmail.com for the cheque mailing address (include your League Name & Licensing Code).',
+    'Platform & Firebase hosting charges are included by the site owner. Pay online by card, send Interac e-Transfer to brent.nevills@gmail.com, or email brent.nevills@gmail.com for the cheque mailing address (include your Name, League, or Code).',
   updatedAt: '',
 };
 
@@ -165,10 +166,41 @@ export interface CreateTournamentInput {
   populateSampleTeams?: boolean;
 }
 
+export interface CreateStudioDraft {
+  name: string;
+  subtitle: string;
+  mainVenue: string;
+  location: string;
+  dates: string;
+  courtsText: string;
+  formatMode: TournamentFormatMode;
+  teamCount: number;
+  poolCount: number;
+  poolBestOf: 3 | 5;
+  playoffBestOf: 3 | 5;
+  includeConsolationBracket: boolean;
+  includeBronzeMatch: boolean;
+  tiebreakPresetId: string;
+  customTiebreakConfig: TiebreakConfig;
+  showCustomTiebreakers: boolean;
+  theme: TournamentTheme;
+  logoUrl: string;
+}
+
 interface TournamentContextType {
   activeTournamentId: string | null;
   homeView: HomeViewMode;
+  designSectionTarget: 'create' | 'dashboard' | 'billing' | null;
+  clearDesignSectionTarget: () => void;
+  isPreviewMode: boolean;
+  previewReturnToBilling: boolean;
+  createStudioDraft: CreateStudioDraft | null;
+  setCreateStudioDraft: (draft: CreateStudioDraft | null) => void;
+  enterTournamentPreview: (input: CreateTournamentInput, draft?: CreateStudioDraft) => void;
+  exitTournamentPreview: (options?: { openBilling?: boolean }) => void;
+  clearPreviewReturnToBilling: () => void;
   openTournament: (tournamentId: string) => void;
+  openDesignPage: (options?: { section?: 'create' | 'dashboard' | 'billing' }) => void;
   openSiteAdminSettings: () => void;
   goHome: () => void;
   getShareableUrl: (tournamentId?: string) => string;
@@ -465,6 +497,9 @@ export function parseHomeViewFromLocation(): HomeViewMode {
     const params = new URLSearchParams(window.location.search);
     if (params.get('view') === 'site-admin') {
       return 'site-admin';
+    }
+    if (params.get('view') === 'design' || params.has('billing_status')) {
+      return 'design';
     }
   } catch {}
   return 'hub';
@@ -916,6 +951,12 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [billingRequests, setBillingRequests] = useState<BillingRequest[]>([]);
   const [stripeEnabled, setStripeEnabled] = useState<boolean>(false);
   const [homeView, setHomeView] = useState<HomeViewMode>(() => parseHomeViewFromLocation());
+  const [designSectionTarget, setDesignSectionTarget] = useState<
+    'create' | 'dashboard' | 'billing' | null
+  >(null);
+  const [previewTournament, setPreviewTournament] = useState<TournamentData | null>(null);
+  const [createStudioDraft, setCreateStudioDraft] = useState<CreateStudioDraft | null>(null);
+  const [previewReturnToBilling, setPreviewReturnToBilling] = useState<boolean>(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
   // My Tournaments Dashboard & Site Admin Oversight State
@@ -969,6 +1010,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const openTournament = useCallback((tournamentId: string) => {
     const cleanId = tournamentId.trim();
     if (!TOURNAMENT_ID_REGEX.test(cleanId)) return;
+    setPreviewTournament(null);
     setTournamentNotFound(false);
     setHomeView('hub');
     const cached = readCachedTournament(cleanId);
@@ -987,6 +1029,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, []);
 
   const goHome = useCallback(() => {
+    setPreviewTournament(null);
     setTournamentNotFound(false);
     setActiveTournamentId(null);
     setHomeView('hub');
@@ -998,7 +1041,32 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, []);
 
+  const openDesignPage = useCallback(
+    (options?: { section?: 'create' | 'dashboard' | 'billing' }) => {
+      setPreviewTournament(null);
+      setTournamentNotFound(false);
+      setActiveTournamentId(null);
+      setHomeView('design');
+      setDesignSectionTarget(options?.section || null);
+      if (typeof window !== 'undefined') {
+        const nextUrl = '/?view=design';
+        if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+          window.history.pushState({ view: 'design' }, '', nextUrl);
+        }
+        if (!options?.section) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      }
+    },
+    []
+  );
+
+  const clearDesignSectionTarget = useCallback(() => {
+    setDesignSectionTarget(null);
+  }, []);
+
   const openSiteAdminSettings = useCallback(() => {
+    setPreviewTournament(null);
     setTournamentNotFound(false);
     setActiveTournamentId(null);
     setHomeView('site-admin');
@@ -1011,6 +1079,67 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, []);
 
+  const enterTournamentPreview = useCallback(
+    (input: CreateTournamentInput, draft?: CreateStudioDraft) => {
+      if (draft) {
+        setCreateStudioDraft(draft);
+      }
+      const nowIso = new Date().toISOString();
+      const overrides: Partial<TournamentData> = {
+        id: 'setup-preview',
+        name: input.name.trim() || 'Championship Tournament Preview',
+        subtitle: input.subtitle?.trim() || 'Live Schedule, Standings & Brackets',
+        classification: input.classification?.trim() || 'Varsity',
+        gender: input.gender?.trim() || 'Open',
+        year: input.year || new Date().getFullYear(),
+        dates: input.dates?.trim() || 'Tournament Dates TBD',
+        location: input.location?.trim() || 'Host City',
+        mainVenue: input.mainVenue?.trim() || 'Main Athletics Complex',
+        venues: input.venues && input.venues.length > 0 ? input.venues : [...DEFAULT_VENUES],
+        theme: sanitizeTheme(input.theme || DEFAULT_TOURNAMENT_THEME),
+        dayLabels: sanitizeDayLabels(input.dayLabels),
+        tiebreakConfig: sanitizeTiebreakConfig(input.tiebreakConfig || DEFAULT_TIEBREAK_CONFIG),
+        rulesContent: sanitizeRulesContent(input.rulesContent || DEFAULT_RULES_CONTENT),
+        logoUrl: (input.logoUrl || '').trim(),
+        createdAt: nowIso,
+        lastUpdated: nowIso,
+      };
+      const built = createTournamentFromConfig(
+        input.structureConfig,
+        { ...overrides, isSkeletonMode: true },
+        undefined,
+        false
+      );
+      built.id = 'setup-preview';
+      built.logoUrl = (input.logoUrl || '').trim();
+      setTournamentNotFound(false);
+      setHomeView('design');
+      setPreviewTournament(built);
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    []
+  );
+
+  const exitTournamentPreview = useCallback((options?: { openBilling?: boolean }) => {
+    setPreviewTournament(null);
+    if (options?.openBilling) {
+      setPreviewReturnToBilling(true);
+    }
+    setHomeView('design');
+    if (typeof window !== 'undefined') {
+      const nextUrl = '/?view=design';
+      if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+        window.history.pushState({ view: 'design' }, '', nextUrl);
+      }
+    }
+  }, []);
+
+  const clearPreviewReturnToBilling = useCallback(() => {
+    setPreviewReturnToBilling(false);
+  }, []);
+
   const getShareableUrl = useCallback(
     (tournamentId?: string) => {
       const idToUse = tournamentId || activeTournamentId || rawTournament.id;
@@ -1019,18 +1148,23 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [activeTournamentId, rawTournament.id]
   );
 
-  // Hydrate cloud-logo pointers on active tournament
+  const isPreviewMode = Boolean(previewTournament);
+  const isPreviewModeRef = useRef<boolean>(false);
+  isPreviewModeRef.current = isPreviewMode;
+
+  // Hydrate cloud-logo pointers on active tournament (or return in-memory preview)
   const tournament = useMemo<TournamentData>(() => {
-    const brandPtr = parseCloudLogoPointer(rawTournament.logoUrl);
-    const hasTeamPointers = rawTournament.teams.some((t) =>
+    const base = previewTournament || rawTournament;
+    const brandPtr = parseCloudLogoPointer(base.logoUrl);
+    const hasTeamPointers = base.teams.some((t) =>
       t.logoUrl?.startsWith(CLOUD_LOGO_PREFIX)
     );
-    if (!brandPtr && !hasTeamPointers) return rawTournament;
+    if (!brandPtr && !hasTeamPointers) return base;
 
     return {
-      ...rawTournament,
-      logoUrl: brandPtr ? cloudLogos[brandPtr.docId]?.url || '' : rawTournament.logoUrl,
-      teams: rawTournament.teams.map((t) => {
+      ...base,
+      logoUrl: brandPtr ? cloudLogos[brandPtr.docId]?.url || '' : base.logoUrl,
+      teams: base.teams.map((t) => {
         const ptr = parseCloudLogoPointer(t.logoUrl);
         if (!ptr) return t;
         return {
@@ -1039,11 +1173,11 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         };
       }),
     };
-  }, [rawTournament, cloudLogos]);
+  }, [previewTournament, rawTournament, cloudLogos]);
 
   // Dynamic theme & title sync
   useEffect(() => {
-    if (!activeTournamentId) {
+    if (!activeTournamentId && !isPreviewMode) {
       applyThemeCssVariables(DEFAULT_TOURNAMENT_THEME);
       if (typeof document !== 'undefined') {
         document.title = `${siteDefaults.hubTitle || 'ScoreBox'} — Create, Manage & Share Live Tournaments`;
@@ -1052,9 +1186,11 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
     applyThemeCssVariables(tournament.theme);
     if (typeof document !== 'undefined' && tournament.name) {
-      document.title = `${tournament.name} · Live Scores & Standings`;
+      document.title = isPreviewMode
+        ? `${tournament.name} · Setup Preview`
+        : `${tournament.name} · Live Scores & Standings`;
     }
-  }, [activeTournamentId, tournament.theme, tournament.name, siteDefaults.hubTitle]);
+  }, [activeTournamentId, isPreviewMode, tournament.theme, tournament.name, siteDefaults.hubTitle]);
 
   // Derived permissions for current signed-in user & current tournament
   const isAuthenticated = Boolean(authUser && authUser.emailVerified);
@@ -1101,8 +1237,8 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     isLegacyDelegatedConvenor,
   ]);
 
-  const isAdmin = isOwnerOfCurrent || isCollaboratorOfCurrent;
-  const isPrimaryAdmin = isOwnerOfCurrent;
+  const isAdmin = isPreviewMode ? false : isOwnerOfCurrent || isCollaboratorOfCurrent;
+  const isPrimaryAdmin = isPreviewMode ? false : isOwnerOfCurrent;
   const isSuperAdmin = isAuthenticated && MAIN_SITE_ADMIN_EMAILS.includes(userEmailLower);
 
   const myLeague = useMemo<LeagueOrganization | null>(() => {
@@ -1117,10 +1253,13 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const licenseBlockReason = useMemo<string | null>(() => {
     if (!isAuthenticated || isSuperAdmin) return null;
     if (creatorAccessMode !== 'open' && !isSelfApprovedCreator) {
-      return `Enter a valid licensing code and pay the organizer fee (${formatCurrencyCents(
+      return `Purchase an Individual Pass (${formatCurrencyCents(
+        billingConfig.defaultIndividualTournamentFeeCents,
+        billingConfig.currency
+      )} per tournament, no organization license required), redeem an Org Licensing Code (${formatCurrencyCents(
         billingConfig.defaultPerTournamentFeeCents,
         billingConfig.currency
-      )} per tournament) to unlock tournament creation, or apply for an organization license.`;
+      )}), or apply for an Organization License.`;
     }
     if (!billingConfig.enforceLicensing) return null;
 
@@ -1130,11 +1269,11 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (myLeague) {
       if (myLeague.licenseStatus !== 'active') {
         if ((myCreatorRecord?.tournamentCredits ?? 0) >= 1) return null;
-        return `Your organization license (${myLeague.name}) is currently ${myLeague.licenseStatus}. Renew the annual license or pay the per-tournament fee with a licensing code.`;
+        return `Your organization license (${myLeague.name}) is currently ${myLeague.licenseStatus}. Renew the annual license, use a licensing code, or purchase an Individual Pass.`;
       }
       if (myLeague.licenseExpiresAt && myLeague.licenseExpiresAt < todayStr) {
         if ((myCreatorRecord?.tournamentCredits ?? 0) >= 1) return null;
-        return `${myLeague.name} annual license expired on ${myLeague.licenseExpiresAt}. Renew the annual license or pay per tournament with a licensing code.`;
+        return `${myLeague.name} annual license expired on ${myLeague.licenseExpiresAt}. Renew the annual license or pay per tournament.`;
       }
       if (myLeague.includesAllTournaments) {
         return null;
@@ -1157,16 +1296,22 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if ((myCreatorRecord?.tournamentCredits ?? 0) >= 1) return null;
 
     if (isSelfApprovedCreator) {
-      return `You have 0 tournament credits remaining. Enter your licensing code and pay the ${formatCurrencyCents(
+      return `You have 0 tournament credits remaining. Purchase an Individual Pass (${formatCurrencyCents(
+        billingConfig.defaultIndividualTournamentFeeCents,
+        billingConfig.currency
+      )}) or enter an Org Licensing Code (${formatCurrencyCents(
         billingConfig.defaultPerTournamentFeeCents,
         billingConfig.currency
-      )} per-tournament fee to create another tournament.`;
+      )}) to create another tournament.`;
     }
 
-    return `Enter a valid licensing code and complete the organizer fee (${formatCurrencyCents(
+    return `Purchase an Individual Pass (${formatCurrencyCents(
+      billingConfig.defaultIndividualTournamentFeeCents,
+      billingConfig.currency
+    )}), or enter an Org Licensing Code (${formatCurrencyCents(
       billingConfig.defaultPerTournamentFeeCents,
       billingConfig.currency
-    )}) to unlock tournament creation, or contact ${MAIN_SITE_ADMIN_EMAIL}.`;
+    )}) to unlock tournament creation.`;
   }, [
     isAuthenticated,
     isSuperAdmin,
@@ -1176,6 +1321,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     myCreatorRecord?.tournamentCredits,
     billingConfig.enforceLicensing,
     billingConfig.defaultPerTournamentFeeCents,
+    billingConfig.defaultIndividualTournamentFeeCents,
     billingConfig.defaultAllAccessFeeCents,
     billingConfig.currency,
     myLeague,
@@ -1367,6 +1513,11 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               b.defaultPerTournamentFeeCents >= 0
                 ? b.defaultPerTournamentFeeCents
                 : DEFAULT_BILLING_CONFIG.defaultPerTournamentFeeCents,
+            defaultIndividualTournamentFeeCents:
+              typeof b.defaultIndividualTournamentFeeCents === 'number' &&
+              b.defaultIndividualTournamentFeeCents >= 0
+                ? b.defaultIndividualTournamentFeeCents
+                : DEFAULT_BILLING_CONFIG.defaultIndividualTournamentFeeCents,
             currency: b.currency === 'USD' ? 'USD' : 'CAD',
             enforceLicensing:
               typeof b.enforceLicensing === 'boolean'
@@ -1941,11 +2092,14 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   }, [activeTournamentId]);
 
-  // Save changes to Firestore and local cache
+  // Save changes to Firestore and local cache (never in Setup Preview Mode)
   const saveTournament = async (
     newTournament: TournamentData,
     options?: { allowLogoClearForTeamIds?: string[]; allowBrandLogoClear?: boolean }
   ) => {
+    if (isPreviewModeRef.current) {
+      return;
+    }
     const targetId = newTournament.id || activeTournamentId;
     if (!targetId) {
       throw new Error('No active tournament selected to save.');
@@ -2355,7 +2509,9 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       );
     const feeCents = useLeague
       ? useLeague.perTournamentFeeCents
-      : billingConfig.defaultPerTournamentFeeCents;
+      : latestCreatorRecord?.licenseCode
+      ? billingConfig.defaultPerTournamentFeeCents
+      : billingConfig.defaultIndividualTournamentFeeCents;
 
     const ledgerPayload: BillingLedgerEntry =
       callerIsSuperAdmin && !useLeague
@@ -3008,6 +3164,10 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       defaultPerTournamentFeeCents: Math.max(
         0,
         Math.min(10_000_000, Math.round(next.defaultPerTournamentFeeCents))
+      ),
+      defaultIndividualTournamentFeeCents: Math.max(
+        0,
+        Math.min(10_000_000, Math.round(next.defaultIndividualTournamentFeeCents))
       ),
       currency: next.currency === 'USD' ? 'USD' : 'CAD',
       enforceLicensing: Boolean(next.enforceLicensing),
@@ -3837,7 +3997,32 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         (req.leagueId ? leagues.find((l) => l.id === req.leagueId) : undefined) ||
         leagues.find((l) => l.name.toLowerCase() === req.leagueName.toLowerCase());
 
-      if (req.requestType === 'organizer_unlock') {
+      if (req.requestType === 'individual_tournament') {
+        const requesterEmailLower = req.requesterEmail.toLowerCase();
+        const existingCreator = approvedCreators.find((c) => c.email === requesterEmailLower);
+        const grantedCredits = Math.max(1, req.creditsRequested || 1);
+        const creatorPayload: ApprovedCreator = {
+          email: requesterEmailLower,
+          label: existingCreator?.label || 'Individual Tournament Pass',
+          ...(existingCreator?.leagueId
+            ? { leagueId: existingCreator.leagueId, leagueName: existingCreator.leagueName }
+            : {}),
+          role: existingCreator?.role || 'organizer',
+          ...(existingCreator?.licenseCode ? { licenseCode: existingCreator.licenseCode } : {}),
+          paidUnlock: true,
+          unlockedAt: existingCreator?.unlockedAt || nowIso,
+          tournamentCredits: Math.min(
+            10_000,
+            (existingCreator?.tournamentCredits || 0) + grantedCredits
+          ),
+          tournamentsCreatedCount: existingCreator?.tournamentsCreatedCount || 0,
+          unlimitedAccess: Boolean(existingCreator?.unlimitedAccess),
+          addedBy: existingCreator?.addedBy || userEmailLower,
+          addedAt: existingCreator?.addedAt || nowIso,
+          updatedAt: nowIso,
+        };
+        batch.set(doc(db, 'tournament_creators', requesterEmailLower), creatorPayload);
+      } else if (req.requestType === 'organizer_unlock') {
         const requesterEmailLower = req.requesterEmail.toLowerCase();
         const existingCreator = approvedCreators.find((c) => c.email === requesterEmailLower);
         const grantedCredits = Math.max(1, req.creditsRequested || 1);
@@ -3999,12 +4184,16 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         req.requestType === 'new_league' ||
         req.requestType === 'upgrade_all_access'
           ? 'annual_license'
-          : req.requestType === 'credit_pack'
+          : req.requestType === 'credit_pack' || req.requestType === 'individual_tournament'
           ? 'credit_pack'
           : 'payment';
 
       const ledgerDesc =
-        req.requestType === 'organizer_unlock'
+        req.requestType === 'individual_tournament'
+          ? `Individual Tournament Pass (${req.creditsRequested} tournament${
+              req.creditsRequested === 1 ? '' : 's'
+            }, No Org License)`
+          : req.requestType === 'organizer_unlock'
           ? `Organizer Access Unlock${req.licenseCode ? ` · Code ${req.licenseCode}` : ''}`
           : req.requestType === 'upgrade_all_access'
           ? `Upgraded to All-Tournaments Access (${req.leagueName})`
@@ -4020,7 +4209,10 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       const ledgerPayload: BillingLedgerEntry = {
         id: ledgerId,
-        leagueId: targetLeague?.id || req.leagueId || 'organizer_pass',
+        leagueId:
+          req.requestType === 'individual_tournament'
+            ? 'individual_pass'
+            : targetLeague?.id || req.leagueId || 'organizer_pass',
         leagueName: targetLeague?.name || req.leagueName,
         entryType,
         description: ledgerDesc.slice(0, 240),
@@ -4904,7 +5096,17 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       value={{
         activeTournamentId,
         homeView,
+        designSectionTarget,
+        clearDesignSectionTarget,
+        isPreviewMode,
+        previewReturnToBilling,
+        createStudioDraft,
+        setCreateStudioDraft,
+        enterTournamentPreview,
+        exitTournamentPreview,
+        clearPreviewReturnToBilling,
         openTournament,
+        openDesignPage,
         openSiteAdminSettings,
         goHome,
         getShareableUrl,
