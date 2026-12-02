@@ -298,6 +298,7 @@ const VALID_BILLING_REQUEST_TYPES = new Set([
   'organizer_unlock',
   'new_league',
   'annual_renewal',
+  'upgrade_all_access',
   'credit_pack',
   'invoice_payment',
 ]);
@@ -328,6 +329,7 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
     leagueId,
     leagueName,
     licenseCode,
+    includesAllTournaments,
     creditsCount,
     amountCents,
     currency,
@@ -368,6 +370,10 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
     typeof billingCfgDoc?.defaultAnnualFeeCents === 'number'
       ? billingCfgDoc.defaultAnnualFeeCents
       : 25000;
+  const defaultAllAccessCents =
+    typeof billingCfgDoc?.defaultAllAccessFeeCents === 'number'
+      ? billingCfgDoc.defaultAllAccessFeeCents
+      : 25000;
   const defaultPerEventCents =
     typeof billingCfgDoc?.defaultPerTournamentFeeCents === 'number'
       ? billingCfgDoc.defaultPerTournamentFeeCents
@@ -386,6 +392,7 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
     : null;
 
   let authoritativeAmountCents = 0;
+  let resolvedIncludesAllTournaments = false;
 
   if (cleanRequestType === 'organizer_unlock') {
     if (!cleanLicenseCode || cleanLicenseCode.length < 3) {
@@ -413,13 +420,36 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
     safeCredits = bundleQty * baseCredits;
     authoritativeAmountCents = bundleQty * perUnitFeeCents;
   } else if (cleanRequestType === 'new_league') {
-    safeCredits = Math.max(0, Math.min(100, safeCredits));
-    authoritativeAmountCents = defaultAnnualCents + safeCredits * defaultPerEventCents;
+    resolvedIncludesAllTournaments = Boolean(includesAllTournaments);
+    if (resolvedIncludesAllTournaments) {
+      safeCredits = 0;
+      authoritativeAmountCents = defaultAnnualCents + defaultAllAccessCents;
+    } else {
+      safeCredits = Math.max(0, Math.min(100, safeCredits));
+      authoritativeAmountCents = defaultAnnualCents + safeCredits * defaultPerEventCents;
+    }
   } else if (cleanRequestType === 'annual_renewal') {
-    authoritativeAmountCents =
+    resolvedIncludesAllTournaments =
+      includesAllTournaments !== undefined
+        ? Boolean(includesAllTournaments)
+        : Boolean(leagueDoc?.includesAllTournaments);
+    const baseAnnual =
       leagueDoc && typeof leagueDoc.annualFeeCents === 'number'
         ? leagueDoc.annualFeeCents
         : defaultAnnualCents;
+    const allAccessAddon =
+      leagueDoc && typeof leagueDoc.allAccessFeeCents === 'number'
+        ? leagueDoc.allAccessFeeCents
+        : defaultAllAccessCents;
+    authoritativeAmountCents =
+      baseAnnual + (resolvedIncludesAllTournaments ? allAccessAddon : 0);
+  } else if (cleanRequestType === 'upgrade_all_access') {
+    resolvedIncludesAllTournaments = true;
+    safeCredits = 0;
+    authoritativeAmountCents =
+      leagueDoc && typeof leagueDoc.allAccessFeeCents === 'number'
+        ? leagueDoc.allAccessFeeCents
+        : defaultAllAccessCents;
   } else if (cleanRequestType === 'credit_pack') {
     safeCredits = Math.max(1, Math.min(100, safeCredits || 1));
     const perEventCents =
@@ -465,6 +495,7 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
     params.set('metadata[leagueId]', cleanLeagueId);
     params.set('metadata[leagueName]', cleanLeagueName);
     params.set('metadata[licenseCode]', cleanLicenseCode);
+    params.set('metadata[includesAllTournaments]', resolvedIncludesAllTournaments ? 'true' : 'false');
     params.set('metadata[creditsCount]', String(safeCredits));
 
     const stripeResp = await fetch('https://api.stripe.com/v1/checkout/sessions', {

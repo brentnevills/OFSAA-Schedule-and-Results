@@ -14,6 +14,7 @@ import {
   ChevronUp,
   Plus,
   Minus,
+  Save,
 } from 'lucide-react';
 import { calculateSetsAndPoints } from '../utils/tiebreakerEngine';
 
@@ -21,6 +22,13 @@ interface AdminScoreModalProps {
   match: Match | null;
   onClose: () => void;
   onSaved?: (message: string) => void;
+}
+
+function isRegulationCompletedSet(bestOf: 3 | 5, setNumber: number, s1: number, s2: number): boolean {
+  if (s1 === s2) return false;
+  const isDecider = bestOf === 3 ? setNumber === 3 : setNumber === 5;
+  const target = isDecider ? 15 : 25;
+  return Math.max(s1, s2) >= target && Math.abs(s1 - s2) >= 2;
 }
 
 export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
@@ -41,6 +49,8 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
 
   const [bestOf, setBestOf] = useState<3 | 5>(3);
   const [sets, setSets] = useState<SetScore[]>([]);
+  const [matchMode, setMatchMode] = useState<'in_progress' | 'final'>('in_progress');
+  const [userPinnedMode, setUserPinnedMode] = useState<boolean>(false);
   const [matchNotes, setMatchNotes] = useState<string>('');
   const [court, setCourt] = useState<string>('');
   const [matchDay, setMatchDay] = useState<number>(1);
@@ -51,6 +61,7 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
   const [showDetails, setShowDetails] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [liveSavedNotice, setLiveSavedNotice] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
   const buildSetsForBestOf = (targetBestOf: 3 | 5, existing: SetScore[]): SetScore[] => {
@@ -73,6 +84,8 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
       setBestOf(initialBestOf);
       const existing = (match.sets || []).map((s) => ({ ...s }));
       setSets(buildSetsForBestOf(initialBestOf, existing));
+      setMatchMode(match.status === 'final' ? 'final' : 'in_progress');
+      setUserPinnedMode(match.status === 'final');
       setMatchNotes(match.notes || '');
       setCourt(match.court || '');
       const d = match.day || 1;
@@ -85,15 +98,34 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
       setShowDetails(false);
       setConfirmReset(false);
       setValidationError(null);
+      setLiveSavedNotice(null);
       setIsSaving(false);
     }
   }, [match?.id]);
+
+  // Derived sets summary
+  const validSets = sets.filter((s) => s.team1Score > 0 || s.team2Score > 0);
+  const setsNeeded = bestOf === 3 ? 2 : 3;
+
+  const completedSetsList = validSets.filter((s) =>
+    isRegulationCompletedSet(bestOf, s.setNumber, s.team1Score, s.team2Score)
+  );
+  const completedT1Sets = completedSetsList.filter((s) => s.team1Score > s.team2Score).length;
+  const completedT2Sets = completedSetsList.filter((s) => s.team2Score > s.team1Score).length;
+  const isRegulationMatchDecided =
+    completedT1Sets >= setsNeeded || completedT2Sets >= setsNeeded;
+
+  useEffect(() => {
+    if (!match || userPinnedMode) return;
+    setMatchMode(isRegulationMatchDecided ? 'final' : 'in_progress');
+  }, [isRegulationMatchDecided, userPinnedMode, match?.id]);
 
   if (!match) return null;
 
   const handleChangeBestOf = (nextBestOf: 3 | 5) => {
     setBestOf(nextBestOf);
     setSets((prev) => buildSetsForBestOf(nextBestOf, prev));
+    setLiveSavedNotice(null);
   };
 
   const team1 = teamsMap.get(team1Id || match.team1Id);
@@ -106,6 +138,8 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
 
   const setScoreValue = (index: number, team: 'team1' | 'team2', num: number) => {
     const clamped = Math.max(0, Math.min(99, num));
+    setValidationError(null);
+    setLiveSavedNotice(null);
     setSets((prev) =>
       prev.map((s, idx) =>
         idx === index
@@ -129,29 +163,45 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
     setScoreValue(index, team, current + delta);
   };
 
-  // Preview sets calculation
-  const validSets = sets.filter((s) => s.team1Score > 0 || s.team2Score > 0);
   const previewMatch: Match = {
     ...match,
     team1Id: team1Id || match.team1Id,
     team2Id: team2Id || match.team2Id,
     bestOf,
+    status: matchMode,
     sets: validSets,
   };
-  const calc = calculateSetsAndPoints(previewMatch);
-  const setsNeeded = bestOf === 3 ? 2 : 3;
-  const isCompleted = calc.team1Sets >= setsNeeded || calc.team2Sets >= setsNeeded;
+  const allSetsCalc = calculateSetsAndPoints(previewMatch);
 
-  const handleSave = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
+  const isEffectiveFinal = validSets.length > 0 && matchMode === 'final';
+  const displayT1Sets = isEffectiveFinal ? allSetsCalc.team1Sets : completedT1Sets;
+  const displayT2Sets = isEffectiveFinal ? allSetsCalc.team2Sets : completedT2Sets;
+
+  const performSave = async (options: {
+    targetStatus: 'in_progress' | 'final';
+    keepOpen: boolean;
+    customNotice?: string;
+  }) => {
     if (isSaving) return;
 
-    const tiedSet = validSets.find((s) => s.team1Score === s.team2Score);
-    if (tiedSet) {
-      setValidationError(
-        `Set ${tiedSet.setNumber} is tied (${tiedSet.team1Score}-${tiedSet.team2Score}). Enter a winning score or clear the set.`
-      );
-      return;
+    if (options.targetStatus === 'final') {
+      if (validSets.length === 0) {
+        setValidationError('Enter at least one set score before marking the match as Final.');
+        return;
+      }
+      const tiedSet = validSets.find((s) => s.team1Score === s.team2Score);
+      if (tiedSet) {
+        setValidationError(
+          `Set ${tiedSet.setNumber} is tied (${tiedSet.team1Score}-${tiedSet.team2Score}). Finish the set or save as Live Progress instead.`
+        );
+        return;
+      }
+      if (allSetsCalc.team1Sets === allSetsCalc.team2Sets) {
+        setValidationError(
+          `Match sets are tied (${allSetsCalc.team1Sets}-${allSetsCalc.team2Sets}). Save as Live Progress until a winner is decided.`
+        );
+        return;
+      }
     }
 
     setValidationError(null);
@@ -170,11 +220,18 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
 
     if (validSets.length > 0) {
       matchUpdates.sets = validSets;
-      matchUpdates.status = isCompleted ? 'final' : 'in_progress';
-      matchUpdates.team1SetsWon = calc.team1Sets;
-      matchUpdates.team2SetsWon = calc.team2Sets;
-      matchUpdates.winnerId = calc.winnerId;
-      matchUpdates.loserId = calc.loserId;
+      matchUpdates.status = options.targetStatus;
+      if (options.targetStatus === 'final') {
+        matchUpdates.team1SetsWon = allSetsCalc.team1Sets;
+        matchUpdates.team2SetsWon = allSetsCalc.team2Sets;
+        matchUpdates.winnerId = allSetsCalc.winnerId;
+        matchUpdates.loserId = allSetsCalc.loserId;
+      } else {
+        matchUpdates.team1SetsWon = completedT1Sets;
+        matchUpdates.team2SetsWon = completedT2Sets;
+        matchUpdates.winnerId = undefined;
+        matchUpdates.loserId = undefined;
+      }
     } else {
       matchUpdates.sets = [];
       matchUpdates.status = 'scheduled';
@@ -186,12 +243,25 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
 
     try {
       await updateMatch(match.id, matchUpdates);
+      const setsText = validSets.map((s) => `${s.team1Score}-${s.team2Score}`).join(', ');
       const summary =
         validSets.length > 0
-          ? `Saved score: ${t1DisplayName} vs ${t2DisplayName} (${calc.team1Sets}-${calc.team2Sets}${isCompleted ? ' Final' : ' In Progress'}).`
+          ? options.targetStatus === 'final'
+            ? `Saved Final: ${t1DisplayName} vs ${t2DisplayName} (${allSetsCalc.team1Sets}-${allSetsCalc.team2Sets}).`
+            : `Saved Live: ${t1DisplayName} vs ${t2DisplayName} (${setsText}).`
           : `Updated match info for ${t1DisplayName} vs ${t2DisplayName}.`;
       onSaved?.(summary);
-      onClose();
+
+      if (options.keepOpen) {
+        setLiveSavedNotice(
+          options.customNotice ||
+            (validSets.length > 0
+              ? `Live score saved (${setsText}). Ready for next update.`
+              : 'Match info saved.')
+        );
+      } else {
+        onClose();
+      }
     } catch (err) {
       setValidationError(`Failed to save match: ${extractSaveErrorMessage(err)}`);
     } finally {
@@ -199,9 +269,18 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
     }
   };
 
+  const handleSave = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    await performSave({
+      targetStatus: validSets.length > 0 ? matchMode : 'in_progress',
+      keepOpen: false,
+    });
+  };
+
   const handleReset = async () => {
     if (isSaving) return;
     setValidationError(null);
+    setLiveSavedNotice(null);
     setIsSaving(true);
     try {
       await resetMatchScore(match.id);
@@ -278,19 +357,19 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
             <div className="col-span-1 flex flex-col items-center">
               <span
                 className={`text-[9px] font-black uppercase px-1.5 py-0.2 rounded ${
-                  isCompleted
+                  isEffectiveFinal
                     ? 'bg-emerald-100 text-emerald-800'
                     : validSets.length > 0
                     ? 'bg-amber-100 text-amber-800'
                     : 'text-slate-500'
                 }`}
               >
-                {isCompleted ? 'Final' : validSets.length > 0 ? 'Live' : 'Sets'}
+                {isEffectiveFinal ? 'Final' : validSets.length > 0 ? 'Live' : 'Sets'}
               </span>
               <div className="flex items-center gap-1 font-mono text-2xl sm:text-3xl font-black text-t-primary mt-0.5">
-                <span>{calc.team1Sets}</span>
+                <span>{displayT1Sets}</span>
                 <span className="text-slate-400 font-normal">-</span>
-                <span>{calc.team2Sets}</span>
+                <span>{displayT2Sets}</span>
               </div>
             </div>
 
@@ -308,36 +387,76 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
             </div>
           </div>
 
+          {/* Match Status & Set Mode Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                Submit Mode:
+              </span>
+              <div className="inline-flex bg-white p-0.5 rounded-lg border border-slate-200 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMatchMode('in_progress');
+                    setUserPinnedMode(true);
+                    setValidationError(null);
+                  }}
+                  className={`px-2.5 py-1 rounded transition-colors ${
+                    matchMode === 'in_progress'
+                      ? 'bg-amber-500 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Live (In Progress)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMatchMode('final');
+                    setUserPinnedMode(true);
+                    setValidationError(null);
+                  }}
+                  className={`px-2.5 py-1 rounded transition-colors ${
+                    matchMode === 'final'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Final Result
+                </button>
+              </div>
+            </div>
+
+            <div className="inline-flex bg-white p-0.5 rounded-lg border border-slate-200 text-[10px] font-bold">
+              <button
+                type="button"
+                onClick={() => handleChangeBestOf(3)}
+                className={`px-2 py-1 rounded transition-colors ${
+                  bestOf === 3 ? 'bg-t-primary text-t-primary-fg' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Bo3
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChangeBestOf(5)}
+                className={`px-2 py-1 rounded transition-colors ${
+                  bestOf === 5 ? 'bg-t-primary text-t-primary-fg' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Bo5
+              </button>
+            </div>
+          </div>
+
           {/* Sets Input */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2">
-                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                  Set Scores
-                </h4>
-                <div className="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[10px] font-bold">
-                  <button
-                    type="button"
-                    onClick={() => handleChangeBestOf(3)}
-                    className={`px-2 py-0.5 rounded transition-colors ${
-                      bestOf === 3 ? 'bg-t-primary text-t-primary-fg' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Bo3
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleChangeBestOf(5)}
-                    className={`px-2 py-0.5 rounded transition-colors ${
-                      bestOf === 5 ? 'bg-t-primary text-t-primary-fg' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Bo5
-                  </button>
-                </div>
-              </div>
+              <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                Set Scores (Submit One Point or One Set at a Time)
+              </h4>
               <span className="text-[11px] text-slate-500">
-                Tap quick <strong className="text-t-primary">25</strong> or type scores
+                Use <strong className="text-t-primary">+ / -</strong> or quick <strong className="text-t-primary">25</strong>
               </span>
             </div>
 
@@ -347,13 +466,16 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
               const targetPoints = isDecider ? 15 : 25;
               const hasAnyScore = set.team1Score > 0 || set.team2Score > 0;
               const isTied = hasAnyScore && set.team1Score === set.team2Score;
-              const setWinnerName =
+              const isSetComplete =
+                hasAnyScore &&
+                isRegulationCompletedSet(bestOf, setNum, set.team1Score, set.team2Score);
+              const setLeaderName =
                 hasAnyScore && !isTied
                   ? set.team1Score > set.team2Score
                     ? t1DisplayName
                     : t2DisplayName
                   : null;
-              const isOptionalUnused = isCompleted && !hasAnyScore;
+              const isOptionalUnused = isEffectiveFinal && !hasAnyScore;
 
               return (
                 <div
@@ -377,21 +499,47 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
                       )}
                     </span>
 
-                    {isTied ? (
-                      <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
-                        Tied — win by 2
-                      </span>
-                    ) : setWinnerName ? (
-                      <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded truncate max-w-[170px]">
-                        {setWinnerName} ({set.team1Score}-{set.team2Score})
-                      </span>
-                    ) : isOptionalUnused ? (
-                      <span className="text-[10px] font-medium text-slate-400">
-                        Not needed (decided)
-                      </span>
-                    ) : (
-                      <span className="text-[10px] text-slate-400">Optional if unplayed</span>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {isTied ? (
+                        <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
+                          Tied Live ({set.team1Score}-{set.team2Score})
+                        </span>
+                      ) : setLeaderName ? (
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded truncate max-w-[155px] ${
+                            isSetComplete || matchMode === 'final'
+                              ? 'text-emerald-800 bg-emerald-100'
+                              : 'text-amber-800 bg-amber-100'
+                          }`}
+                        >
+                          {isSetComplete ? `${setLeaderName} (${set.team1Score}-${set.team2Score})` : `Leading: ${setLeaderName}`}
+                        </span>
+                      ) : isOptionalUnused ? (
+                        <span className="text-[10px] font-medium text-slate-400">
+                          Not needed
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-slate-400">Optional if unplayed</span>
+                      )}
+
+                      {hasAnyScore && (
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() =>
+                            performSave({
+                              targetStatus: 'in_progress',
+                              keepOpen: true,
+                              customNotice: `Saved Set ${setNum} (${set.team1Score}-${set.team2Score}) live.`,
+                            })
+                          }
+                          className="text-[10px] font-bold px-2 py-0.5 rounded bg-white hover:bg-sky-50 text-sky-800 border border-sky-200 transition-colors disabled:opacity-50"
+                          title={`Submit Set ${setNum} live without closing`}
+                        >
+                          Save Set {setNum}
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-11 gap-1.5 sm:gap-2 items-end">
@@ -681,7 +829,14 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
             )}
           </div>
 
-          {/* Validation / Save Error Message */}
+          {/* Live Confirmation / Validation Message */}
+          {liveSavedNotice && (
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-semibold flex items-center gap-2">
+              <Check className="w-4 h-4 shrink-0 text-emerald-600" />
+              <span>{liveSavedNotice}</span>
+            </div>
+          )}
+
           {validationError && (
             <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
@@ -716,22 +871,30 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
               type="button"
               onClick={() => setConfirmReset(true)}
               disabled={isSaving}
-              className="text-xs font-semibold text-rose-600 hover:text-rose-800 hover:bg-rose-50 px-3 py-2 rounded-lg border border-rose-200 flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              className="text-xs font-semibold text-rose-600 hover:text-rose-800 hover:bg-rose-50 px-2.5 py-2 rounded-lg border border-rose-200 flex items-center gap-1 transition-colors disabled:opacity-50"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Clear Score</span>
+              <span>Clear</span>
             </button>
           )}
 
-          <div className="flex items-center gap-2 ml-auto">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSaving}
-              className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-3.5 py-2.5 rounded-lg hover:bg-slate-200 transition-colors disabled:opacity-50"
-            >
-              Cancel
-            </button>
+          <div className="flex items-center gap-2 ml-auto flex-wrap">
+            {validSets.length > 0 && (
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() =>
+                  performSave({
+                    targetStatus: 'in_progress',
+                    keepOpen: true,
+                  })
+                }
+                className="text-xs font-bold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-3 py-2.5 rounded-lg flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5 text-amber-700" />
+                <span>Save Live Update</span>
+              </button>
+            )}
             <button
               type="submit"
               disabled={isSaving}
@@ -742,7 +905,9 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
                 {isSaving
                   ? 'Saving...'
                   : validSets.length > 0
-                  ? 'Save Score & Standings'
+                  ? matchMode === 'final'
+                    ? 'Save Final & Close'
+                    : 'Save Live & Close'
                   : 'Save Match Info'}
               </span>
             </button>

@@ -4,7 +4,9 @@ import { RuleSection, TournamentRulesConfig } from '../types/tournament';
 import {
   DEFAULT_TIEBREAK_CONFIG,
   POINTS_SYSTEM_META,
-  TIEBREAK_CRITERION_META,
+  TIEBREAK_METRIC_META,
+  TIEBREAK_SCOPE_META,
+  normalizeTiebreakSteps,
 } from '../utils/tiebreakerEngine';
 import { DEFAULT_RULES_CONTENT } from '../data/defaultData';
 import {
@@ -343,26 +345,47 @@ export const TiebreakerRulesView: React.FC = () => {
                   <div className="text-[11px] font-black uppercase tracking-wider text-slate-500 mb-2">
                     Ordered Tiebreak Sequence
                   </div>
-                  <ol className="space-y-2">
-                    {tbConfig.criteriaOrder.map((key, idx) => {
-                      const meta = TIEBREAK_CRITERION_META[key];
-                      if (!meta) return null;
+                  {(() => {
+                    const steps = normalizeTiebreakSteps(tbConfig);
+                    if (steps.length === 0) {
                       return (
-                        <li
-                          key={`${key}-${idx}`}
-                          className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200"
-                        >
-                          <span className="w-5 h-5 rounded-full bg-t-primary text-t-accent text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">
-                            {idx + 1}
-                          </span>
-                          <div>
-                            <div className="font-bold text-slate-900">{meta.label}</div>
-                            <div className="text-[11px] text-slate-500 mt-0.5">{meta.description}</div>
-                          </div>
-                        </li>
+                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
+                          No statistical tiebreaker steps selected; tied teams resolve by original seed.
+                        </div>
                       );
-                    })}
-                  </ol>
+                    }
+                    return (
+                      <ol className="space-y-2">
+                        {steps.map((step, idx) => {
+                          const meta = TIEBREAK_METRIC_META[step.metric] || TIEBREAK_METRIC_META.seed;
+                          const scopeMeta = TIEBREAK_SCOPE_META[step.scope];
+                          return (
+                            <li
+                              key={`${step.id}-${idx}`}
+                              className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200"
+                            >
+                              <span className="w-5 h-5 rounded-full bg-t-primary text-t-accent text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">
+                                {idx + 1}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-bold text-slate-900">{meta.label}</span>
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                                    {meta.supportsScope ? scopeMeta.label : 'Pre-Tournament'}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                  {meta.supportsScope
+                                    ? `${meta.description} Scope: ${scopeMeta.description}`
+                                    : meta.description}
+                                </div>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    );
+                  })()}
                 </div>
 
                 <div className="pt-2 border-t border-slate-100 space-y-1 text-[11px] text-slate-600">

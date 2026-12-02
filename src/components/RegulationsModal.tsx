@@ -5,7 +5,8 @@ import { DEFAULT_RULES_CONTENT } from '../data/defaultData';
 import {
   DEFAULT_TIEBREAK_CONFIG,
   POINTS_SYSTEM_META,
-  TIEBREAK_CRITERION_META,
+  formatTiebreakStepLabel,
+  normalizeTiebreakSteps,
 } from '../utils/tiebreakerEngine';
 
 interface RegulationsModalProps {
@@ -97,21 +98,24 @@ export const RegulationsModal: React.FC<RegulationsModalProps> = ({ isOpen, onCl
               </div>
               <p className="text-xs text-slate-600">{ptsMeta.description}</p>
               <ol className="space-y-1.5 text-xs">
-                {tbConfig.criteriaOrder.map((key, idx) => {
-                  const meta = TIEBREAK_CRITERION_META[key];
-                  if (!meta) return null;
-                  return (
-                    <li
-                      key={`${key}-${idx}`}
-                      className="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200/80"
-                    >
-                      <span className="w-5 h-5 rounded-full bg-t-primary text-t-accent text-[10px] font-black flex items-center justify-center shrink-0">
-                        {idx + 1}
-                      </span>
-                      <span className="font-semibold text-slate-800">{meta.label}</span>
-                    </li>
-                  );
-                })}
+                {normalizeTiebreakSteps(tbConfig).map((step, idx) => (
+                  <li
+                    key={`${step.id}-${idx}`}
+                    className="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200/80"
+                  >
+                    <span className="w-5 h-5 rounded-full bg-t-primary text-t-accent text-[10px] font-black flex items-center justify-center shrink-0">
+                      {idx + 1}
+                    </span>
+                    <span className="font-semibold text-slate-800">
+                      {formatTiebreakStepLabel(step)}
+                    </span>
+                  </li>
+                ))}
+                {normalizeTiebreakSteps(tbConfig).length === 0 && (
+                  <li className="text-xs text-slate-500 italic">
+                    No statistical tiebreakers selected (Original Seed fallback).
+                  </li>
+                )}
               </ol>
             </div>
           </div>

@@ -204,6 +204,7 @@ export const PlayoffsView: React.FC<PlayoffsViewProps> = ({
     const t1Wins = match.team1SetsWon || 0;
     const t2Wins = match.team2SetsWon || 0;
     const isFinal = match.status === 'final';
+    const isLive = match.status === 'in_progress';
     const t1Won = isFinal && match.winnerId === match.team1Id;
     const t2Won = isFinal && match.winnerId === match.team2Id;
 
@@ -245,6 +246,11 @@ export const PlayoffsView: React.FC<PlayoffsViewProps> = ({
             <span className="text-t-primary uppercase tracking-wider font-black">
               {match.matchNumber || match.name || match.id}
             </span>
+            {!isByeMatch && isLive && (
+              <span className="text-[10px] font-bold uppercase tracking-wide text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                Live
+              </span>
+            )}
             {!isByeMatch && (
               <>
                 <span className="text-slate-300">•</span>
@@ -286,11 +292,12 @@ export const PlayoffsView: React.FC<PlayoffsViewProps> = ({
         {!isByeMatch && match.sets && match.sets.length > 0 && (
           <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs text-slate-600">
             <span className="font-bold text-[11px] uppercase tracking-wider text-slate-500">
-              Sets:
+              {isLive ? 'Live Sets:' : 'Sets:'}
             </span>
             <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs sm:text-sm font-extrabold text-slate-800">
               {match.sets.map((s, idx) => {
                 const isT1SetWinner = s.team1Score > s.team2Score;
+                const isT2SetWinner = s.team2Score > s.team1Score;
                 return (
                   <span
                     key={idx}
@@ -304,7 +311,7 @@ export const PlayoffsView: React.FC<PlayoffsViewProps> = ({
                     </span>
                     <span className="text-slate-300">-</span>
                     <span
-                      className={!isT1SetWinner ? 'text-t-primary font-black' : 'text-slate-600'}
+                      className={isT2SetWinner ? 'text-t-primary font-black' : 'text-slate-600'}
                     >
                       {s.team2Score}
                     </span>

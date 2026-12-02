@@ -10,7 +10,285 @@ import {
   TiebreakConfig,
   TiebreakCriterionKey,
   TiebreakMathData,
+  TiebreakMetricKey,
+  TiebreakScope,
+  TiebreakStepConfig,
 } from '../types/tournament';
+
+export const TIEBREAK_SCOPE_META: Record<
+  TiebreakScope,
+  { label: string; shortLabel: string; description: string }
+> = {
+  in_tie: {
+    label: 'Teams in Tie (Head-to-Head)',
+    shortLabel: 'In Tie',
+    description: 'Calculated strictly from matches played among the tied teams.',
+  },
+  in_pool: {
+    label: 'All Teams in Pool',
+    shortLabel: 'All in Pool',
+    description: 'Calculated across all completed matches played inside this pool or group.',
+  },
+  in_tournament: {
+    label: 'All Teams in Tournament',
+    shortLabel: 'All in Tournament',
+    description: 'Calculated across every completed match played in the entire tournament.',
+  },
+};
+
+export const TIEBREAK_METRIC_META: Record<
+  TiebreakMetricKey,
+  {
+    label: string;
+    shortLabel: string;
+    description: string;
+    supportsScope: boolean;
+    defaultScope: TiebreakScope;
+  }
+> = {
+  matches_ratio: {
+    label: 'Match Record / Win-Loss Ratio',
+    shortLabel: 'Match Record',
+    description: 'Matches won vs matches lost (direct head-to-head winner when 2 teams tie).',
+    supportsScope: true,
+    defaultScope: 'in_tie',
+  },
+  win_pct: {
+    label: 'Match Win Percentage (MW / MP)',
+    shortLabel: 'Win %',
+    description: 'Percentage of completed matches won (ideal when match counts differ).',
+    supportsScope: true,
+    defaultScope: 'in_pool',
+  },
+  league_points: {
+    label: 'Standings / League Points',
+    shortLabel: 'League Pts',
+    description: 'Total standings points earned under the active scoring system.',
+    supportsScope: true,
+    defaultScope: 'in_tie',
+  },
+  set_ratio: {
+    label: 'Set Ratio (SW / SL)',
+    shortLabel: 'Set Ratio',
+    description: 'Ratio of sets won divided by sets lost.',
+    supportsScope: true,
+    defaultScope: 'in_tie',
+  },
+  sets_pct: {
+    label: 'Set Win Percentage (SW / Total Sets)',
+    shortLabel: 'Set Win %',
+    description: 'Percentage of total sets won out of all sets played.',
+    supportsScope: true,
+    defaultScope: 'in_pool',
+  },
+  set_diff: {
+    label: 'Set Differential (SW - SL)',
+    shortLabel: 'Set +/-',
+    description: 'Net difference between sets won and sets lost.',
+    supportsScope: true,
+    defaultScope: 'in_pool',
+  },
+  point_ratio: {
+    label: 'Point Ratio (PF / PA)',
+    shortLabel: 'Point Ratio',
+    description: 'Ratio of rally points scored divided by rally points allowed.',
+    supportsScope: true,
+    defaultScope: 'in_tie',
+  },
+  points_pct: {
+    label: 'Points Percentage (PF / (PF + PA))',
+    shortLabel: 'Point %',
+    description: 'USAV/NCAA standard share of total rally points scored.',
+    supportsScope: true,
+    defaultScope: 'in_pool',
+  },
+  point_diff: {
+    label: 'Point Differential (PF - PA)',
+    shortLabel: 'Point +/-',
+    description: 'Net difference between rally points scored and allowed.',
+    supportsScope: true,
+    defaultScope: 'in_pool',
+  },
+  most_sets_won: {
+    label: 'Most Sets Won (SW)',
+    shortLabel: 'Most SW',
+    description: 'Highest cumulative number of sets won.',
+    supportsScope: true,
+    defaultScope: 'in_pool',
+  },
+  fewest_sets_lost: {
+    label: 'Fewest Sets Lost (SL)',
+    shortLabel: 'Fewest SL',
+    description: 'Lowest cumulative number of sets dropped.',
+    supportsScope: true,
+    defaultScope: 'in_pool',
+  },
+  most_points_for: {
+    label: 'Most Points Scored (PF)',
+    shortLabel: 'Most PF',
+    description: 'Highest cumulative rally points scored.',
+    supportsScope: true,
+    defaultScope: 'in_pool',
+  },
+  fewest_points_against: {
+    label: 'Fewest Points Allowed (PA)',
+    shortLabel: 'Fewest PA',
+    description: 'Strongest defense measured by lowest rally points allowed.',
+    supportsScope: true,
+    defaultScope: 'in_pool',
+  },
+  coin_toss: {
+    label: 'Coin Toss / Random Draw',
+    shortLabel: 'Coin Draw',
+    description: 'Deterministic draw tiebreak when all selected statistical steps remain level.',
+    supportsScope: false,
+    defaultScope: 'in_tournament',
+  },
+  seed: {
+    label: 'Original Tournament Seed',
+    shortLabel: 'Seed #',
+    description: 'Higher pre-tournament seed breaks any remaining tie.',
+    supportsScope: false,
+    defaultScope: 'in_tournament',
+  },
+};
+
+export const TIEBREAK_METRIC_ORDER: TiebreakMetricKey[] = [
+  'matches_ratio',
+  'win_pct',
+  'league_points',
+  'set_ratio',
+  'sets_pct',
+  'set_diff',
+  'point_ratio',
+  'points_pct',
+  'point_diff',
+  'most_sets_won',
+  'fewest_sets_lost',
+  'most_points_for',
+  'fewest_points_against',
+  'coin_toss',
+  'seed',
+];
+
+export function criterionKeyToStep(key: TiebreakCriterionKey, index = 0): TiebreakStepConfig {
+  const id = `step-${index + 1}-${key}`;
+  switch (key) {
+    case 'h2h_matches':
+      return { id, metric: 'matches_ratio', scope: 'in_tie' };
+    case 'h2h_set_ratio':
+      return { id, metric: 'set_ratio', scope: 'in_tie' };
+    case 'h2h_set_diff':
+      return { id, metric: 'set_diff', scope: 'in_tie' };
+    case 'overall_set_ratio':
+      return { id, metric: 'set_ratio', scope: 'in_pool' };
+    case 'overall_sets_pct':
+      return { id, metric: 'sets_pct', scope: 'in_pool' };
+    case 'overall_set_diff':
+      return { id, metric: 'set_diff', scope: 'in_pool' };
+    case 'h2h_point_ratio':
+      return { id, metric: 'point_ratio', scope: 'in_tie' };
+    case 'h2h_points_pct':
+      return { id, metric: 'points_pct', scope: 'in_tie' };
+    case 'h2h_point_diff':
+      return { id, metric: 'point_diff', scope: 'in_tie' };
+    case 'overall_point_ratio':
+      return { id, metric: 'point_ratio', scope: 'in_pool' };
+    case 'overall_points_pct':
+      return { id, metric: 'points_pct', scope: 'in_pool' };
+    case 'overall_point_diff':
+      return { id, metric: 'point_diff', scope: 'in_pool' };
+    case 'most_sets_won':
+      return { id, metric: 'most_sets_won', scope: 'in_pool' };
+    case 'fewest_sets_lost':
+      return { id, metric: 'fewest_sets_lost', scope: 'in_pool' };
+    case 'most_points_for':
+      return { id, metric: 'most_points_for', scope: 'in_pool' };
+    case 'fewest_points_against':
+      return { id, metric: 'fewest_points_against', scope: 'in_pool' };
+    case 'coin_toss':
+      return { id, metric: 'coin_toss', scope: 'in_tournament' };
+    case 'seed':
+    default:
+      return { id, metric: 'seed', scope: 'in_tournament' };
+  }
+}
+
+export function stepToCriterionKey(step: TiebreakStepConfig): TiebreakCriterionKey {
+  if (step.metric === 'coin_toss') return 'coin_toss';
+  if (step.metric === 'seed') return 'seed';
+  if (step.scope === 'in_tie') {
+    if (step.metric === 'matches_ratio' || step.metric === 'win_pct' || step.metric === 'league_points') {
+      return 'h2h_matches';
+    }
+    if (step.metric === 'set_ratio' || step.metric === 'sets_pct' || step.metric === 'most_sets_won' || step.metric === 'fewest_sets_lost') {
+      return 'h2h_set_ratio';
+    }
+    if (step.metric === 'set_diff') return 'h2h_set_diff';
+    if (step.metric === 'points_pct') return 'h2h_points_pct';
+    if (step.metric === 'point_diff') return 'h2h_point_diff';
+    return 'h2h_point_ratio';
+  }
+  // in_pool or in_tournament fallback key for backwards compat
+  if (step.metric === 'set_ratio') return 'overall_set_ratio';
+  if (step.metric === 'sets_pct') return 'overall_sets_pct';
+  if (step.metric === 'set_diff') return 'overall_set_diff';
+  if (step.metric === 'point_ratio') return 'overall_point_ratio';
+  if (step.metric === 'points_pct') return 'overall_points_pct';
+  if (step.metric === 'point_diff') return 'overall_point_diff';
+  if (step.metric === 'most_sets_won') return 'most_sets_won';
+  if (step.metric === 'fewest_sets_lost') return 'fewest_sets_lost';
+  if (step.metric === 'most_points_for') return 'most_points_for';
+  if (step.metric === 'fewest_points_against') return 'fewest_points_against';
+  return 'overall_point_ratio';
+}
+
+export function normalizeTiebreakSteps(config?: TiebreakConfig): TiebreakStepConfig[] {
+  if (!config) {
+    return DEFAULT_TIEBREAK_CONFIG.steps
+      ? DEFAULT_TIEBREAK_CONFIG.steps.map((s) => ({ ...s }))
+      : DEFAULT_TIEBREAK_CONFIG.criteriaOrder.map((k, idx) => criterionKeyToStep(k, idx));
+  }
+  if (Array.isArray(config.steps)) {
+    return config.steps.map((s, idx) => ({
+      id: s.id || `step-${idx + 1}-${s.metric}-${s.scope}`,
+      metric: TIEBREAK_METRIC_META[s.metric] ? s.metric : 'seed',
+      scope:
+        s.scope === 'in_tie' || s.scope === 'in_pool' || s.scope === 'in_tournament'
+          ? s.scope
+          : TIEBREAK_METRIC_META[s.metric]?.defaultScope || 'in_pool',
+    }));
+  }
+  const order = Array.isArray(config.criteriaOrder)
+    ? config.criteriaOrder
+    : DEFAULT_TIEBREAK_CONFIG.criteriaOrder;
+  return order.map((key, idx) => criterionKeyToStep(key, idx));
+}
+
+export function syncTiebreakConfigWithSteps(
+  config: TiebreakConfig,
+  steps: TiebreakStepConfig[]
+): TiebreakConfig {
+  return {
+    ...config,
+    steps: steps.map((s) => ({ ...s })),
+    criteriaOrder: steps.map((s) => stepToCriterionKey(s)),
+  };
+}
+
+export function formatTiebreakStepLabel(step: TiebreakStepConfig): string {
+  const metricMeta = TIEBREAK_METRIC_META[step.metric] || TIEBREAK_METRIC_META.seed;
+  if (!metricMeta.supportsScope) return metricMeta.label;
+  const scopeMeta = TIEBREAK_SCOPE_META[step.scope] || TIEBREAK_SCOPE_META.in_pool;
+  return `${metricMeta.label} (${scopeMeta.label})`;
+}
+
+export function formatTiebreakStepShortLabel(step: TiebreakStepConfig): string {
+  const metricMeta = TIEBREAK_METRIC_META[step.metric] || TIEBREAK_METRIC_META.seed;
+  if (!metricMeta.supportsScope) return metricMeta.shortLabel;
+  const scopeMeta = TIEBREAK_SCOPE_META[step.scope] || TIEBREAK_SCOPE_META.in_pool;
+  return `${metricMeta.shortLabel} (${scopeMeta.shortLabel})`;
+}
 
 export const DEFAULT_TIEBREAK_CONFIG: TiebreakConfig = {
   pointsSystem: 'match_wins',
@@ -21,6 +299,14 @@ export const DEFAULT_TIEBREAK_CONFIG: TiebreakConfig = {
     'h2h_point_ratio',
     'overall_point_ratio',
     'seed',
+  ],
+  steps: [
+    { id: 'step-1-matches_ratio-in_tie', metric: 'matches_ratio', scope: 'in_tie' },
+    { id: 'step-2-set_ratio-in_tie', metric: 'set_ratio', scope: 'in_tie' },
+    { id: 'step-3-set_ratio-in_pool', metric: 'set_ratio', scope: 'in_pool' },
+    { id: 'step-4-point_ratio-in_tie', metric: 'point_ratio', scope: 'in_tie' },
+    { id: 'step-5-point_ratio-in_pool', metric: 'point_ratio', scope: 'in_pool' },
+    { id: 'step-6-seed-in_tournament', metric: 'seed', scope: 'in_tournament' },
   ],
   allowPartialResolution: true,
   playoffSetAdvisory: true,
@@ -171,6 +457,15 @@ export const TIEBREAK_PRESETS: {
     },
   },
 ];
+
+// Populate explicit steps on every built-in preset so presets and custom builders stay aligned
+for (const preset of TIEBREAK_PRESETS) {
+  if (!preset.config.steps) {
+    preset.config.steps = preset.config.criteriaOrder.map((k, idx) =>
+      criterionKeyToStep(k, idx)
+    );
+  }
+}
 
 export const TIEBREAK_CRITERION_META: Record<
   TiebreakCriterionKey,
@@ -464,7 +759,11 @@ export function computeRawPoolStats(
   return statsMap;
 }
 
-export function computeHeadToHeadStats(tiedIds: string[], poolMatches: Match[]) {
+export function computeHeadToHeadStats(
+  tiedIds: string[],
+  poolMatches: Match[],
+  pointsSystem: PointsSystem = 'match_wins'
+) {
   const tiedSet = new Set(tiedIds);
   const subsetMatches = poolMatches.filter(
     (m) => m.status === 'final' && tiedSet.has(m.team1Id) && tiedSet.has(m.team2Id)
@@ -473,8 +772,11 @@ export function computeHeadToHeadStats(tiedIds: string[], poolMatches: Match[]) 
   const stats = new Map<
     string,
     {
+      matchesPlayed: number;
       matchesWon: number;
       matchesLost: number;
+      winPct: number;
+      leaguePoints: number;
       matchRatio: number;
       setsWon: number;
       setsLost: number;
@@ -489,8 +791,11 @@ export function computeHeadToHeadStats(tiedIds: string[], poolMatches: Match[]) 
 
   for (const id of tiedIds) {
     stats.set(id, {
+      matchesPlayed: 0,
       matchesWon: 0,
       matchesLost: 0,
+      winPct: 0,
+      leaguePoints: 0,
       matchRatio: 0,
       setsWon: 0,
       setsLost: 0,
@@ -509,6 +814,9 @@ export function computeHeadToHeadStats(tiedIds: string[], poolMatches: Match[]) 
     if (!s1 || !s2) continue;
 
     const res = calculateSetsAndPoints(m);
+    s1.matchesPlayed++;
+    s2.matchesPlayed++;
+
     s1.setsWon += res.team1Sets;
     s1.setsLost += res.team2Sets;
     s2.setsWon += res.team2Sets;
@@ -522,13 +830,20 @@ export function computeHeadToHeadStats(tiedIds: string[], poolMatches: Match[]) 
     if (res.winnerId === m.team1Id) {
       s1.matchesWon++;
       s2.matchesLost++;
+      const pts = awardLeaguePoints(res.team1Sets, res.team2Sets, m.bestOf || 3, pointsSystem);
+      s1.leaguePoints += pts.winnerPts;
+      s2.leaguePoints += pts.loserPts;
     } else if (res.winnerId === m.team2Id) {
       s2.matchesWon++;
       s1.matchesLost++;
+      const pts = awardLeaguePoints(res.team2Sets, res.team1Sets, m.bestOf || 3, pointsSystem);
+      s2.leaguePoints += pts.winnerPts;
+      s1.leaguePoints += pts.loserPts;
     }
   }
 
   for (const s of stats.values()) {
+    s.winPct = s.matchesPlayed > 0 ? s.matchesWon / s.matchesPlayed : 0;
     s.matchRatio = safeRatio(s.matchesWon, s.matchesLost);
     s.setDiff = s.setsWon - s.setsLost;
     s.setRatio = safeRatio(s.setsWon, s.setsLost);
@@ -562,180 +877,243 @@ function deterministicDrawHash(id: string): number {
   return (h >>> 0) % 100000;
 }
 
-function getCriterionAccessor(
-  key: TiebreakCriterionKey,
-  h2hStats: ReturnType<typeof computeHeadToHeadStats>['stats']
+interface ScopedStatBucket {
+  matchesPlayed: number;
+  matchesWon: number;
+  matchesLost: number;
+  winPct: number;
+  leaguePoints: number;
+  matchRatio: number;
+  setsWon: number;
+  setsLost: number;
+  setDiff: number;
+  setRatio: number;
+  pointsFor: number;
+  pointsAgainst: number;
+  pointDiff: number;
+  pointRatio: number;
+}
+
+function toBucketFromStanding(st?: TeamStanding): ScopedStatBucket {
+  if (!st) {
+    return {
+      matchesPlayed: 0,
+      matchesWon: 0,
+      matchesLost: 0,
+      winPct: 0,
+      leaguePoints: 0,
+      matchRatio: 0,
+      setsWon: 0,
+      setsLost: 0,
+      setDiff: 0,
+      setRatio: 0,
+      pointsFor: 0,
+      pointsAgainst: 0,
+      pointDiff: 0,
+      pointRatio: 0,
+    };
+  }
+  return {
+    matchesPlayed: st.matchesPlayed,
+    matchesWon: st.matchesWon,
+    matchesLost: st.matchesLost,
+    winPct: st.winPct,
+    leaguePoints: st.leaguePoints,
+    matchRatio: safeRatio(st.matchesWon, st.matchesLost),
+    setsWon: st.setsWon,
+    setsLost: st.setsLost,
+    setDiff: st.setDiff,
+    setRatio: st.setRatio,
+    pointsFor: st.pointsFor,
+    pointsAgainst: st.pointsAgainst,
+    pointDiff: st.pointDiff,
+    pointRatio: st.pointRatio,
+  };
+}
+
+function getStepAccessor(
+  step: TiebreakStepConfig,
+  h2hStats: ReturnType<typeof computeHeadToHeadStats>['stats'],
+  tournamentStats?: Map<string, TeamStanding>
 ) {
-  const meta = TIEBREAK_CRITERION_META[key] || TIEBREAK_CRITERION_META.seed;
-  switch (key) {
-    case 'h2h_matches':
+  const metricMeta = TIEBREAK_METRIC_META[step.metric] || TIEBREAK_METRIC_META.seed;
+  const fullLabel = formatTiebreakStepLabel(step);
+  const shortLabel = formatTiebreakStepShortLabel(step);
+
+  const readBucket = (id: string, poolStanding: TeamStanding): ScopedStatBucket => {
+    if (step.scope === 'in_tie') {
+      return (
+        h2hStats.get(id) || {
+          matchesPlayed: 0,
+          matchesWon: 0,
+          matchesLost: 0,
+          winPct: 0,
+          leaguePoints: 0,
+          matchRatio: 0,
+          setsWon: 0,
+          setsLost: 0,
+          setDiff: 0,
+          setRatio: 0,
+          pointsFor: 0,
+          pointsAgainst: 0,
+          pointDiff: 0,
+          pointRatio: 0,
+        }
+      );
+    }
+    if (step.scope === 'in_tournament') {
+      return toBucketFromStanding(tournamentStats?.get(id) || poolStanding);
+    }
+    return toBucketFromStanding(poolStanding);
+  };
+
+  switch (step.metric) {
+    case 'matches_ratio':
       return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (id: string) => h2hStats.get(id)?.matchRatio ?? 0,
-        formatVal: (val: number, id: string) => {
-          const h = h2hStats.get(id);
-          return `${formatRatio(val)} (${h?.matchesWon ?? 0}-${h?.matchesLost ?? 0})`;
+        step,
+        name: fullLabel,
+        statLabel: shortLabel,
+        getValue: (id: string, st: TeamStanding) => readBucket(id, st).matchRatio,
+        formatVal: (val: number, id: string, st: TeamStanding) => {
+          const b = readBucket(id, st);
+          return `${formatRatio(val)} (${b.matchesWon}-${b.matchesLost})`;
         },
       };
-    case 'h2h_set_ratio':
+    case 'win_pct':
       return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (id: string) => h2hStats.get(id)?.setRatio ?? 0,
-        formatVal: (val: number, id: string) => {
-          const h = h2hStats.get(id);
-          return `${formatRatio(val)} (${h?.setsWon ?? 0}-${h?.setsLost ?? 0})`;
+        step,
+        name: fullLabel,
+        statLabel: shortLabel,
+        getValue: (id: string, st: TeamStanding) => readBucket(id, st).winPct,
+        formatVal: (val: number, id: string, st: TeamStanding) => {
+          const b = readBucket(id, st);
+          return `${(val * 100).toFixed(1)}% (${b.matchesWon}-${b.matchesLost})`;
         },
       };
-    case 'h2h_set_diff':
+    case 'league_points':
       return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (id: string) => h2hStats.get(id)?.setDiff ?? 0,
+        step,
+        name: fullLabel,
+        statLabel: shortLabel,
+        getValue: (id: string, st: TeamStanding) => readBucket(id, st).leaguePoints,
+        formatVal: (val: number) => `${val} pts`,
+      };
+    case 'set_ratio':
+      return {
+        step,
+        name: fullLabel,
+        statLabel: shortLabel,
+        getValue: (id: string, st: TeamStanding) => readBucket(id, st).setRatio,
+        formatVal: (val: number, id: string, st: TeamStanding) => {
+          const b = readBucket(id, st);
+          return `${formatRatio(val)} (${b.setsWon}-${b.setsLost})`;
+        },
+      };
+    case 'sets_pct':
+      return {
+        step,
+        name: fullLabel,
+        statLabel: shortLabel,
+        getValue: (id: string, st: TeamStanding) => {
+          const b = readBucket(id, st);
+          const total = b.setsWon + b.setsLost;
+          return total > 0 ? b.setsWon / total : 0;
+        },
+        formatVal: (val: number, id: string, st: TeamStanding) => {
+          const b = readBucket(id, st);
+          return `${(val * 100).toFixed(1)}% (${b.setsWon}/${b.setsWon + b.setsLost})`;
+        },
+      };
+    case 'set_diff':
+      return {
+        step,
+        name: fullLabel,
+        statLabel: shortLabel,
+        getValue: (id: string, st: TeamStanding) => readBucket(id, st).setDiff,
         formatVal: (val: number) => (val > 0 ? `+${val}` : `${val}`),
       };
-    case 'overall_set_ratio':
+    case 'point_ratio':
       return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (_id: string, st: TeamStanding) => st.setRatio,
-        formatVal: (val: number, _id: string, st: TeamStanding) =>
-          `${formatRatio(val)} (${st.setsWon}-${st.setsLost})`,
-      };
-    case 'overall_sets_pct':
-      return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (_id: string, st: TeamStanding) => {
-          const total = st.setsWon + st.setsLost;
-          return total > 0 ? st.setsWon / total : 0;
-        },
-        formatVal: (val: number, _id: string, st: TeamStanding) =>
-          `${(val * 100).toFixed(1)}% (${st.setsWon}/${st.setsWon + st.setsLost})`,
-      };
-    case 'overall_set_diff':
-      return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (_id: string, st: TeamStanding) => st.setDiff,
-        formatVal: (val: number) => (val > 0 ? `+${val}` : `${val}`),
-      };
-    case 'h2h_point_ratio':
-      return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (id: string) => h2hStats.get(id)?.pointRatio ?? 0,
-        formatVal: (val: number, id: string) => {
-          const h = h2hStats.get(id);
-          return `${formatRatio(val)} (${h?.pointsFor ?? 0}/${h?.pointsAgainst ?? 0})`;
+        step,
+        name: fullLabel,
+        statLabel: shortLabel,
+        getValue: (id: string, st: TeamStanding) => readBucket(id, st).pointRatio,
+        formatVal: (val: number, id: string, st: TeamStanding) => {
+          const b = readBucket(id, st);
+          return `${formatRatio(val)} (${b.pointsFor}/${b.pointsAgainst})`;
         },
       };
-    case 'h2h_points_pct':
+    case 'points_pct':
       return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (id: string) => {
-          const h = h2hStats.get(id);
-          const total = (h?.pointsFor ?? 0) + (h?.pointsAgainst ?? 0);
-          return total > 0 ? (h?.pointsFor ?? 0) / total : 0;
+        step,
+        name: fullLabel,
+        statLabel: shortLabel,
+        getValue: (id: string, st: TeamStanding) => {
+          const b = readBucket(id, st);
+          const total = b.pointsFor + b.pointsAgainst;
+          return total > 0 ? b.pointsFor / total : 0;
         },
-        formatVal: (val: number, id: string) => {
-          const h = h2hStats.get(id);
-          return `${(val * 100).toFixed(1)}% (${h?.pointsFor ?? 0}/${(h?.pointsFor ?? 0) + (h?.pointsAgainst ?? 0)})`;
+        formatVal: (val: number, id: string, st: TeamStanding) => {
+          const b = readBucket(id, st);
+          return `${(val * 100).toFixed(1)}% (${b.pointsFor}/${b.pointsFor + b.pointsAgainst})`;
         },
       };
-    case 'h2h_point_diff':
+    case 'point_diff':
       return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (id: string) => h2hStats.get(id)?.pointDiff ?? 0,
-        formatVal: (val: number) => (val > 0 ? `+${val}` : `${val}`),
-      };
-    case 'overall_point_ratio':
-      return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (_id: string, st: TeamStanding) => st.pointRatio,
-        formatVal: (val: number, _id: string, st: TeamStanding) =>
-          `${formatRatio(val)} (${st.pointsFor}/${st.pointsAgainst})`,
-      };
-    case 'overall_points_pct':
-      return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (_id: string, st: TeamStanding) => {
-          const total = st.pointsFor + st.pointsAgainst;
-          return total > 0 ? st.pointsFor / total : 0;
-        },
-        formatVal: (val: number, _id: string, st: TeamStanding) =>
-          `${(val * 100).toFixed(1)}% (${st.pointsFor}/${st.pointsFor + st.pointsAgainst})`,
-      };
-    case 'overall_point_diff':
-      return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (_id: string, st: TeamStanding) => st.pointDiff,
+        step,
+        name: fullLabel,
+        statLabel: shortLabel,
+        getValue: (id: string, st: TeamStanding) => readBucket(id, st).pointDiff,
         formatVal: (val: number) => (val > 0 ? `+${val}` : `${val}`),
       };
     case 'most_sets_won':
       return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (_id: string, st: TeamStanding) => st.setsWon,
+        step,
+        name: fullLabel,
+        statLabel: shortLabel,
+        getValue: (id: string, st: TeamStanding) => readBucket(id, st).setsWon,
         formatVal: (val: number) => `${val} SW`,
       };
     case 'fewest_sets_lost':
       return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (_id: string, st: TeamStanding) => -st.setsLost,
-        formatVal: (_val: number, _id: string, st: TeamStanding) => `${st.setsLost} SL`,
+        step,
+        name: fullLabel,
+        statLabel: shortLabel,
+        getValue: (id: string, st: TeamStanding) => -readBucket(id, st).setsLost,
+        formatVal: (_val: number, id: string, st: TeamStanding) =>
+          `${readBucket(id, st).setsLost} SL`,
       };
     case 'most_points_for':
       return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (_id: string, st: TeamStanding) => st.pointsFor,
+        step,
+        name: fullLabel,
+        statLabel: shortLabel,
+        getValue: (id: string, st: TeamStanding) => readBucket(id, st).pointsFor,
         formatVal: (val: number) => `${val} PF`,
       };
     case 'fewest_points_against':
       return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
-        getValue: (_id: string, st: TeamStanding) => -st.pointsAgainst,
-        formatVal: (_val: number, _id: string, st: TeamStanding) => `${st.pointsAgainst} PA`,
+        step,
+        name: fullLabel,
+        statLabel: shortLabel,
+        getValue: (id: string, st: TeamStanding) => -readBucket(id, st).pointsAgainst,
+        formatVal: (_val: number, id: string, st: TeamStanding) =>
+          `${readBucket(id, st).pointsAgainst} PA`,
       };
     case 'coin_toss':
       return {
-        key,
-        name: meta.label,
-        statLabel: meta.shortLabel,
+        step,
+        name: metricMeta.label,
+        statLabel: metricMeta.shortLabel,
         getValue: (id: string) => deterministicDrawHash(id),
         formatVal: () => 'Lot Draw',
       };
     case 'seed':
     default:
       return {
-        key: 'seed' as TiebreakCriterionKey,
-        name: meta.label,
-        statLabel: meta.shortLabel,
+        step,
+        name: metricMeta.label,
+        statLabel: metricMeta.shortLabel,
         getValue: (_id: string, st: TeamStanding) => -st.team.seed,
         formatVal: (_val: number, _id: string, st: TeamStanding) => `Seed #${st.team.seed}`,
       };
@@ -746,7 +1124,9 @@ function resolveTiedGroup(
   tiedGroup: TeamStanding[],
   startRank: number,
   poolMatches: Match[],
-  config: TiebreakConfig
+  config: TiebreakConfig,
+  tournamentStats?: Map<string, TeamStanding>,
+  allTournamentMatches?: Match[]
 ): TeamStanding[] {
   if (tiedGroup.length === 0) return [];
   if (tiedGroup.length === 1) {
@@ -782,7 +1162,14 @@ function resolveTiedGroup(
               tiebreakMath: undefined,
             }),
           ]
-        : resolveTiedGroup(playedTeams, startRank, poolMatches, config);
+        : resolveTiedGroup(
+            playedTeams,
+            startRank,
+            poolMatches,
+            config,
+            tournamentStats,
+            allTournamentMatches
+          );
     const sortedUnplayed = [...unplayedTeams]
       .sort((a, b) => a.team.seed - b.team.seed)
       .map((st) =>
@@ -796,15 +1183,18 @@ function resolveTiedGroup(
   }
 
   const tiedIds = tiedGroup.map((t) => t.teamId);
-  const { stats: h2hStats } = computeHeadToHeadStats(tiedIds, poolMatches);
+  const ptsSys = config.pointsSystem || 'match_wins';
+  const { stats: h2hStats } = computeHeadToHeadStats(tiedIds, poolMatches, ptsSys);
 
   const buildMathData = (
     s: TeamStanding,
     decidingCriterion: string,
     decidingStatLabel: string,
+    decidingScope: TiebreakScope,
     explanation: string
   ): TiebreakMathData => {
     const h = h2hStats.get(s.teamId);
+    const t = tournamentStats?.get(s.teamId);
     return {
       h2hMatchesPlayed: h ? h.matchesWon + h.matchesLost : 0,
       h2hMatchesWon: h?.matchesWon ?? 0,
@@ -826,60 +1216,75 @@ function resolveTiedGroup(
       overallPointsAgainst: s.pointsAgainst,
       overallPointRatio: s.pointRatio,
       overallPointDiff: s.pointDiff,
+      tournamentSetsWon: t?.setsWon ?? s.setsWon,
+      tournamentSetsLost: t?.setsLost ?? s.setsLost,
+      tournamentSetRatio: t?.setRatio ?? s.setRatio,
+      tournamentPointsFor: t?.pointsFor ?? s.pointsFor,
+      tournamentPointsAgainst: t?.pointsAgainst ?? s.pointsAgainst,
+      tournamentPointRatio: t?.pointRatio ?? s.pointRatio,
+      tournamentPointDiff: t?.pointDiff ?? s.pointDiff,
       leaguePoints: s.leaguePoints,
       winPct: s.winPct,
       decidingCriterion,
       decidingStatLabel,
+      decidingScope,
       explanation,
     };
   };
 
-  const criteriaOrder =
-    config.criteriaOrder && config.criteriaOrder.length > 0
-      ? config.criteriaOrder
-      : DEFAULT_TIEBREAK_CONFIG.criteriaOrder;
+  const steps = normalizeTiebreakSteps(config);
 
-  for (let cIdx = 0; cIdx < criteriaOrder.length; cIdx++) {
-    const criterionKey = criteriaOrder[cIdx];
-    const criterion = getCriterionAccessor(criterionKey, h2hStats);
+  for (let cIdx = 0; cIdx < steps.length; cIdx++) {
+    const step = steps[cIdx];
+    const accessor = getStepAccessor(step, h2hStats, tournamentStats);
 
-    // Special friendly 2-team display when criterion is h2h_matches and they actually played
-    if (tiedGroup.length === 2 && criterionKey === 'h2h_matches') {
+    // Friendly 2-team direct match display when metric is matches_ratio/win_pct/league_points in_tie
+    if (
+      tiedGroup.length === 2 &&
+      step.scope === 'in_tie' &&
+      (step.metric === 'matches_ratio' || step.metric === 'win_pct')
+    ) {
       const [t1, t2] = tiedGroup;
-      const h2hMatch = poolMatches.find(
+      const h2hMatches = poolMatches.filter(
         (m) =>
           m.status === 'final' &&
           ((m.team1Id === t1.teamId && m.team2Id === t2.teamId) ||
             (m.team1Id === t2.teamId && m.team2Id === t1.teamId))
       );
-      if (h2hMatch && h2hMatch.winnerId) {
+      if (h2hMatches.length === 1 && h2hMatches[0].winnerId) {
+        const h2hMatch = h2hMatches[0];
         t1.isTied = true;
         t2.isTied = true;
         const winner = h2hMatch.winnerId === t1.teamId ? t1 : t2;
         const loser = h2hMatch.winnerId === t1.teamId ? t2 : t1;
-        winner.tiebreakerReason = `${getOrdinal(startRank)} by Head-to-Head`;
-        loser.tiebreakerReason = `${getOrdinal(startRank + 1)} by Head-to-Head`;
+        winner.tiebreakerReason = `${getOrdinal(startRank)} by ${accessor.statLabel}`;
+        loser.tiebreakerReason = `${getOrdinal(startRank + 1)} by ${accessor.statLabel}`;
         winner.tiebreakMath = buildMathData(
           winner,
-          `Step ${cIdx + 1} · ${criterion.name}`,
-          criterion.statLabel,
+          `Step ${cIdx + 1} · ${accessor.name}`,
+          accessor.statLabel,
+          step.scope,
           `${winner.team.schoolName || winner.team.name} defeated ${loser.team.schoolName || loser.team.name} head-to-head.`
         );
         loser.tiebreakMath = buildMathData(
           loser,
-          `Step ${cIdx + 1} · ${criterion.name}`,
-          criterion.statLabel,
+          `Step ${cIdx + 1} · ${accessor.name}`,
+          accessor.statLabel,
+          step.scope,
           `Lost head-to-head match against ${winner.team.schoolName || winner.team.name}.`
         );
         return [winner, loser];
       }
     }
 
-    const vals = tiedGroup.map((st) => ({
-      st,
-      val: criterion.getValue(st.teamId, st),
-      raw: criterion.formatVal(criterion.getValue(st.teamId, st), st.teamId, st),
-    }));
+    const vals = tiedGroup.map((st) => {
+      const val = accessor.getValue(st.teamId, st);
+      return {
+        st,
+        val,
+        raw: accessor.formatVal(val, st.teamId, st),
+      };
+    });
 
     const minVal = Math.min(...vals.map((v) => v.val));
     const maxVal = Math.max(...vals.map((v) => v.val));
@@ -894,12 +1299,13 @@ function resolveTiedGroup(
       if (allDistinct) {
         vals.forEach((item, k) => {
           item.st.isTied = true;
-          item.st.tiebreakerReason = `${getOrdinal(startRank + k)} by ${criterion.statLabel}`;
+          item.st.tiebreakerReason = `${getOrdinal(startRank + k)} by ${accessor.statLabel}`;
           item.st.tiebreakMath = buildMathData(
             item.st,
-            `Step ${cIdx + 1} · ${criterion.name}`,
-            criterion.statLabel,
-            `${criterion.name}: ${item.raw}.`
+            `Step ${cIdx + 1} · ${accessor.name}`,
+            accessor.statLabel,
+            step.scope,
+            `${accessor.name}: ${item.raw}.`
           );
         });
         return vals.map((v) => v.st);
@@ -924,12 +1330,13 @@ function resolveTiedGroup(
           if (bucket.length === 1) {
             const single = bucket[0];
             single.st.isTied = true;
-            single.st.tiebreakerReason = `${getOrdinal(cursorRank)} by ${criterion.statLabel}`;
+            single.st.tiebreakerReason = `${getOrdinal(cursorRank)} by ${accessor.statLabel}`;
             single.st.tiebreakMath = buildMathData(
               single.st,
-              `Step ${cIdx + 1} · ${criterion.name}`,
-              criterion.statLabel,
-              `Separated on ${criterion.statLabel}: ${single.raw}.`
+              `Step ${cIdx + 1} · ${accessor.name}`,
+              accessor.statLabel,
+              step.scope,
+              `Separated on ${accessor.statLabel}: ${single.raw}.`
             );
             resolved.push(single.st);
           } else {
@@ -937,7 +1344,9 @@ function resolveTiedGroup(
               bucket.map((b) => b.st),
               cursorRank,
               poolMatches,
-              config
+              config,
+              tournamentStats,
+              allTournamentMatches
             );
             resolved.push(...subResolved);
           }
@@ -948,7 +1357,7 @@ function resolveTiedGroup(
     }
   }
 
-  // Fallback by original seed if still equal after all enabled criteria
+  // Fallback by original seed if still equal after all selected steps (or if no steps selected)
   const fallback = [...tiedGroup].sort((a, b) => a.team.seed - b.team.seed);
   fallback.forEach((st, idx) => {
     st.isTied = true;
@@ -956,9 +1365,12 @@ function resolveTiedGroup(
     st.tiebreakerReason = `${getOrdinal(assignedRank)} by Seed`;
     st.tiebreakMath = buildMathData(
       st,
-      'Final Fallback · Original Seed',
+      steps.length === 0 ? 'No Tiebreakers Selected · Original Seed' : 'Final Fallback · Original Seed',
       'Seed #',
-      'All configured tiebreaker criteria equal; ordered by seed.'
+      'in_tournament',
+      steps.length === 0
+        ? 'No tiebreaker steps selected; ordered by original tournament seed.'
+        : 'All configured tiebreaker steps equal; ordered by seed.'
     );
   });
 
@@ -1197,6 +1609,11 @@ export function calculatePoolStandings(
 
   const ptsSys = normalizedOpts.tiebreakConfig.pointsSystem || 'match_wins';
   const statsMap = computeRawPoolStats(poolTeams, poolMatches, ptsSys);
+  const steps = normalizeTiebreakSteps(normalizedOpts.tiebreakConfig);
+  const needsTournamentStats = steps.some((s) => s.scope === 'in_tournament');
+  const tournamentStats = needsTournamentStats
+    ? computeRawPoolStats(allTeams, allMatches, ptsSys)
+    : undefined;
   const standings = Array.from(statsMap.values());
 
   standings.sort((a, b) => {
@@ -1220,7 +1637,9 @@ export function calculatePoolStandings(
       tiedGroup,
       i + 1,
       poolMatches,
-      normalizedOpts.tiebreakConfig
+      normalizedOpts.tiebreakConfig,
+      tournamentStats,
+      allMatches
     );
     finalOrdered.push(...resolvedGroup);
     i = j;

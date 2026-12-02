@@ -4,10 +4,8 @@ import {
   DayConfig,
   Match,
   MatchStage,
-  PointsSystem,
   RuleSection,
   TiebreakConfig,
-  TiebreakCriterionKey,
   TournamentFormatMode,
   TournamentRulesConfig,
   TournamentStructureConfig,
@@ -15,11 +13,9 @@ import {
 } from '../types/tournament';
 import {
   DEFAULT_TIEBREAK_CONFIG,
-  POINTS_SYSTEM_META,
-  TIEBREAK_CRITERION_META,
-  TIEBREAK_PRESETS,
   getPoolLetters,
 } from '../utils/tiebreakerEngine';
+import { TiebreakerBuilder } from './TiebreakerBuilder';
 import {
   DEFAULT_TOURNAMENT_THEME,
   TOURNAMENT_THEME_PRESETS,
@@ -54,8 +50,6 @@ import {
   ListOrdered,
   Calendar,
   Clock,
-  ArrowUp,
-  ArrowDown,
   Download,
   RotateCcw,
   BookOpen,
@@ -170,6 +164,8 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
     updateRulesContent,
     updateDayLabels,
     isPrimaryAdmin,
+    isSuperAdmin,
+    deleteTournament,
     convenorEmail,
     convenorUid,
     coConvenors,
@@ -360,6 +356,8 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [confirmLoadDemo, setConfirmLoadDemo] = useState(false);
   const [confirmResetSkeleton, setConfirmResetSkeleton] = useState(false);
+  const [confirmDeleteTournament, setConfirmDeleteTournament] = useState(false);
+  const [isDeletingTournament, setIsDeletingTournament] = useState(false);
 
   const dayOptions =
     tournament.dayLabels && tournament.dayLabels.length > 0
@@ -581,31 +579,6 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
       showBanner(`Failed to rebuild format: ${extractSaveErrorMessage(err)}`, true);
     } finally {
       setIsRebuildingFormat(false);
-    }
-  };
-
-  const handleMoveCriterion = (idx: number, dir: -1 | 1) => {
-    const nextIdx = idx + dir;
-    if (nextIdx < 0 || nextIdx >= tbDraft.criteriaOrder.length) return;
-    const copy = [...tbDraft.criteriaOrder];
-    const [moved] = copy.splice(idx, 1);
-    copy.splice(nextIdx, 0, moved);
-    setTbDraft({ ...tbDraft, criteriaOrder: copy });
-  };
-
-  const handleToggleCriterion = (key: TiebreakCriterionKey) => {
-    const exists = tbDraft.criteriaOrder.includes(key);
-    if (exists) {
-      if (tbDraft.criteriaOrder.length <= 1) return;
-      setTbDraft({
-        ...tbDraft,
-        criteriaOrder: tbDraft.criteriaOrder.filter((k) => k !== key),
-      });
-    } else {
-      setTbDraft({
-        ...tbDraft,
-        criteriaOrder: [...tbDraft.criteriaOrder, key],
-      });
     }
   };
 
@@ -971,7 +944,7 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
             },
             {
               id: 'backup',
-              label: `5. Backup & Reset`,
+              label: `5. Backup, Reset & Delete`,
               icon: Upload,
             },
           ] as const
@@ -2690,160 +2663,7 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
                 </h3>
               </div>
 
-              {/* Quick Tiebreaker Presets */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {TIEBREAK_PRESETS.map((preset) => {
-                  const isMatch =
-                    tbDraft.pointsSystem === preset.config.pointsSystem &&
-                    JSON.stringify(tbDraft.criteriaOrder) ===
-                      JSON.stringify(preset.config.criteriaOrder);
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => setTbDraft({ ...preset.config })}
-                      className={`p-2.5 rounded-xl border text-left transition-all ${
-                        isMatch
-                          ? 'bg-t-accent-soft border-t-accent text-t-primary ring-1 ring-t-accent/50'
-                          : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
-                      }`}
-                    >
-                      <div className="font-black text-xs">{preset.label}</div>
-                      <div className="text-[10px] text-slate-500 mt-0.5 leading-snug">
-                        {preset.description}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Primary Ranking Metric */}
-              <div className="text-xs space-y-1.5">
-                <label className="font-bold text-slate-700 block">Primary Ranking Metric</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  {(Object.keys(POINTS_SYSTEM_META) as PointsSystem[]).map((sysKey) => {
-                    const meta = POINTS_SYSTEM_META[sysKey];
-                    return (
-                      <button
-                        key={sysKey}
-                        type="button"
-                        title={meta.description}
-                        onClick={() => setTbDraft({ ...tbDraft, pointsSystem: sysKey })}
-                        className={`p-2 rounded-lg border text-left ${
-                          tbDraft.pointsSystem === sysKey
-                            ? 'bg-t-primary text-t-primary-fg border-t-primary'
-                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="font-extrabold text-[11px]">{meta.label}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Reorderable Criteria Stack */}
-              <div className="space-y-2 text-xs">
-                <div className="font-bold text-slate-700">
-                  Ordered Tiebreaker Priority (Active Sequence)
-                </div>
-                <div className="space-y-1.5">
-                  {tbDraft.criteriaOrder.map((key, idx) => {
-                    const meta = TIEBREAK_CRITERION_META[key];
-                    if (!meta) return null;
-                    return (
-                      <div
-                        key={key}
-                        className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="w-5 h-5 rounded-full bg-t-primary text-t-accent text-[10px] font-black flex items-center justify-center shrink-0">
-                            {idx + 1}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="font-bold text-slate-900 truncate">{meta.label}</div>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={() => handleMoveCriterion(idx, -1)}
-                            className="p-1 rounded bg-white border border-slate-200 disabled:opacity-30 hover:bg-slate-100"
-                            title="Move higher priority"
-                          >
-                            <ArrowUp className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === tbDraft.criteriaOrder.length - 1}
-                            onClick={() => handleMoveCriterion(idx, 1)}
-                            className="p-1 rounded bg-white border border-slate-200 disabled:opacity-30 hover:bg-slate-100"
-                            title="Move lower priority"
-                          >
-                            <ArrowDown className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={tbDraft.criteriaOrder.length <= 1}
-                            onClick={() => handleToggleCriterion(key)}
-                            className="p-1 rounded text-rose-600 hover:bg-rose-50 disabled:opacity-30"
-                            title="Remove criterion"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Add optional unused criteria */}
-                {(Object.keys(TIEBREAK_CRITERION_META) as TiebreakCriterionKey[]).some(
-                  (k) => !tbDraft.criteriaOrder.includes(k)
-                ) && (
-                  <div className="pt-1 flex flex-wrap gap-1.5">
-                    {(Object.keys(TIEBREAK_CRITERION_META) as TiebreakCriterionKey[])
-                      .filter((k) => !tbDraft.criteriaOrder.includes(k))
-                      .map((k) => (
-                        <button
-                          key={k}
-                          type="button"
-                          onClick={() => handleToggleCriterion(k)}
-                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-t-accent-soft text-slate-700 text-[11px] font-bold border border-slate-200"
-                        >
-                          + {TIEBREAK_CRITERION_META[k].shortLabel}
-                        </button>
-                      ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-wrap gap-4 text-xs pt-1">
-                <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={tbDraft.allowPartialResolution}
-                    onChange={(e) =>
-                      setTbDraft({ ...tbDraft, allowPartialResolution: e.target.checked })
-                    }
-                    className="rounded border-slate-300"
-                  />
-                  <span>Allow multi-way partial separation</span>
-                </label>
-
-                <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={tbDraft.playoffSetAdvisory}
-                    onChange={(e) =>
-                      setTbDraft({ ...tbDraft, playoffSetAdvisory: e.target.checked })
-                    }
-                    className="rounded border-slate-300"
-                  />
-                  <span>3+ team tie playoff set advisory</span>
-                </label>
-              </div>
+              <TiebreakerBuilder value={tbDraft} onChange={setTbDraft} />
 
               <button
                 type="button"
@@ -3205,6 +3025,54 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
               </button>
             )}
           </div>
+
+          {(isPrimaryAdmin || isSuperAdmin) && (
+            <div className="bg-rose-50/70 border border-rose-300 rounded-2xl p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h4 className="text-sm font-black text-rose-900">Delete Tournament Permanently</h4>
+                <p className="text-xs text-rose-800/80 mt-0.5">
+                  Permanently deletes &ldquo;{tournament.name}&rdquo; from ScoreBox, clears all teams and results, and disables its spectator share link.
+                </p>
+              </div>
+              {confirmDeleteTournament ? (
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isDeletingTournament}
+                    onClick={async () => {
+                      setIsDeletingTournament(true);
+                      try {
+                        await deleteTournament(tournament.id);
+                      } catch (err) {
+                        showBanner(extractSaveErrorMessage(err), true);
+                        setIsDeletingTournament(false);
+                      }
+                    }}
+                    className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-black"
+                  >
+                    {isDeletingTournament ? 'Deleting...' : 'Confirm Permanent Delete'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isDeletingTournament}
+                    onClick={() => setConfirmDeleteTournament(false)}
+                    className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteTournament(true)}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Tournament</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

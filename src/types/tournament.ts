@@ -67,6 +67,31 @@ export type PointsSystem =
   | 'standard_210'
   | 'set_bonus_pts';
 
+export type TiebreakScope = 'in_tie' | 'in_pool' | 'in_tournament';
+
+export type TiebreakMetricKey =
+  | 'matches_ratio'
+  | 'win_pct'
+  | 'league_points'
+  | 'set_ratio'
+  | 'sets_pct'
+  | 'set_diff'
+  | 'point_ratio'
+  | 'points_pct'
+  | 'point_diff'
+  | 'most_sets_won'
+  | 'fewest_sets_lost'
+  | 'most_points_for'
+  | 'fewest_points_against'
+  | 'coin_toss'
+  | 'seed';
+
+export interface TiebreakStepConfig {
+  id: string;
+  metric: TiebreakMetricKey;
+  scope: TiebreakScope;
+}
+
 export type TiebreakCriterionKey =
   | 'h2h_matches'
   | 'h2h_set_ratio'
@@ -90,6 +115,7 @@ export type TiebreakCriterionKey =
 export interface TiebreakConfig {
   pointsSystem: PointsSystem;
   criteriaOrder: TiebreakCriterionKey[];
+  steps?: TiebreakStepConfig[];
   allowPartialResolution: boolean;
   playoffSetAdvisory: boolean;
 }
@@ -207,10 +233,18 @@ export interface TiebreakMathData {
   overallPointsAgainst?: number;
   overallPointRatio?: number;
   overallPointDiff?: number;
+  tournamentSetsWon?: number;
+  tournamentSetsLost?: number;
+  tournamentSetRatio?: number;
+  tournamentPointsFor?: number;
+  tournamentPointsAgainst?: number;
+  tournamentPointRatio?: number;
+  tournamentPointDiff?: number;
   leaguePoints?: number;
   winPct?: number;
   decidingCriterion?: string;
   decidingStatLabel?: string;
+  decidingScope?: TiebreakScope;
   explanation?: string;
 }
 

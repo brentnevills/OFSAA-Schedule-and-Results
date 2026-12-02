@@ -28,26 +28,13 @@ export const TournamentLogo: React.FC<TournamentLogoProps> = ({ size = 'md', cla
 
   return (
     <div
-      className={`${sizeClass} shrink-0 rounded-xl bg-t-primary-dark border border-t-accent/50 flex items-center justify-center shadow-md ${className}`}
-      aria-hidden="true"
+      className={`${sizeClass} shrink-0 rounded-xl bg-white border border-slate-200 flex items-center justify-center overflow-hidden shadow-md ${className}`}
     >
-      <svg viewBox="0 0 64 64" className="w-[78%] h-[78%]">
-        <circle
-          cx="32"
-          cy="32"
-          r="24"
-          fill="none"
-          stroke="var(--t-accent)"
-          strokeWidth="4"
-        />
-        <path
-          d="M12 24c11 3 22 13 26 30M52 24c-11 3-22 13-26 30M18 14c8 8 20 8 28 0"
-          fill="none"
-          stroke="var(--t-primary-fg)"
-          strokeWidth="3.2"
-          strokeLinecap="round"
-        />
-      </svg>
+      <img
+        src="/assets/aistudio/image_af891be9.png"
+        alt="ScoreBox logo"
+        className="w-full h-full object-contain scale-115"
+      />
     </div>
   );
 };

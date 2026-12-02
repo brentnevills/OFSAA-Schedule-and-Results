@@ -20,9 +20,10 @@ import {
 import {
   DEFAULT_TIEBREAK_CONFIG,
   POINTS_SYSTEM_META,
-  TIEBREAK_CRITERION_META,
   computePoolTiebreakerReport,
   formatRatio,
+  formatTiebreakStepShortLabel,
+  normalizeTiebreakSteps,
 } from '../utils/tiebreakerEngine';
 
 interface PoolStandingsViewProps {
@@ -763,14 +764,20 @@ export const PoolStandingsView: React.FC<PoolStandingsViewProps> = ({
           <span className="text-slate-400 font-bold uppercase text-[10px] tracking-wider mr-1">
             Active Tiebreakers:
           </span>
-          {(tiebreakConfig.criteriaOrder || []).map((key, idx) => (
-            <span
-              key={key}
-              className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-semibold border border-slate-200"
-            >
-              {idx + 1}. {TIEBREAK_CRITERION_META[key]?.shortLabel || key}
+          {normalizeTiebreakSteps(tiebreakConfig).length === 0 ? (
+            <span className="bg-slate-100 text-slate-600 px-2 py-0.5 rounded font-semibold border border-slate-200">
+              Original Seed Fallback Only
             </span>
-          ))}
+          ) : (
+            normalizeTiebreakSteps(tiebreakConfig).map((step, idx) => (
+              <span
+                key={`${step.id}-${idx}`}
+                className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-semibold border border-slate-200"
+              >
+                {idx + 1}. {formatTiebreakStepShortLabel(step)}
+              </span>
+            ))
+          )}
         </div>
 
         {/* Status badges explanation */}

@@ -129,6 +129,9 @@ export const SiteAdminSettingsPage: React.FC = () => {
   const [annualFeeDollars, setAnnualFeeDollars] = useState<string>(() =>
     (billingConfig.defaultAnnualFeeCents / 100).toFixed(2)
   );
+  const [allAccessFeeDollars, setAllAccessFeeDollars] = useState<string>(() =>
+    ((billingConfig.defaultAllAccessFeeCents ?? DEFAULT_BILLING_CONFIG.defaultAllAccessFeeCents) / 100).toFixed(2)
+  );
   const [perTournamentDollars, setPerTournamentDollars] = useState<string>(() =>
     (billingConfig.defaultPerTournamentFeeCents / 100).toFixed(2)
   );
@@ -145,6 +148,9 @@ export const SiteAdminSettingsPage: React.FC = () => {
 
   useEffect(() => {
     setAnnualFeeDollars((billingConfig.defaultAnnualFeeCents / 100).toFixed(2));
+    setAllAccessFeeDollars(
+      ((billingConfig.defaultAllAccessFeeCents ?? DEFAULT_BILLING_CONFIG.defaultAllAccessFeeCents) / 100).toFixed(2)
+    );
     setPerTournamentDollars((billingConfig.defaultPerTournamentFeeCents / 100).toFixed(2));
     setBillingCurrency(billingConfig.currency);
     setEnforceLicensing(billingConfig.enforceLicensing);
@@ -170,6 +176,10 @@ export const SiteAdminSettingsPage: React.FC = () => {
   const [leagueAnnualDollars, setLeagueAnnualDollars] = useState<string>(() =>
     (billingConfig.defaultAnnualFeeCents / 100).toFixed(2)
   );
+  const [leagueAllAccessDollars, setLeagueAllAccessDollars] = useState<string>(() =>
+    ((billingConfig.defaultAllAccessFeeCents ?? DEFAULT_BILLING_CONFIG.defaultAllAccessFeeCents) / 100).toFixed(2)
+  );
+  const [leagueIncludesAllTournaments, setLeagueIncludesAllTournaments] = useState<boolean>(false);
   const [leaguePerTournDollars, setLeaguePerTournDollars] = useState<string>(() =>
     (billingConfig.defaultPerTournamentFeeCents / 100).toFixed(2)
   );
@@ -415,9 +425,11 @@ export const SiteAdminSettingsPage: React.FC = () => {
     setBillingMsg(null);
     setIsSavingBillingCfg(true);
     const annualCents = Math.max(0, Math.round((parseFloat(annualFeeDollars) || 0) * 100));
+    const allAccessCents = Math.max(0, Math.round((parseFloat(allAccessFeeDollars) || 0) * 100));
     const perTournCents = Math.max(0, Math.round((parseFloat(perTournamentDollars) || 0) * 100));
     const res = await saveBillingConfig({
       defaultAnnualFeeCents: annualCents,
+      defaultAllAccessFeeCents: allAccessCents,
       defaultPerTournamentFeeCents: perTournCents,
       currency: billingCurrency,
       enforceLicensing,
@@ -426,7 +438,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
     });
     setIsSavingBillingCfg(false);
     if (res.ok) {
-      setBillingMsg({ text: 'Saved annual licensing & per-tournament fee schedule.' });
+      setBillingMsg({ text: 'Saved annual licensing, all-tournaments add-on & per-tournament fee schedule.' });
     } else {
       setBillingMsg({ text: res.error || 'Failed to save billing schedule.', error: true });
     }
@@ -441,6 +453,10 @@ export const SiteAdminSettingsPage: React.FC = () => {
     setLeagueBillingModel('credits');
     setLeagueStatus('active');
     setLeagueAnnualDollars((billingConfig.defaultAnnualFeeCents / 100).toFixed(2));
+    setLeagueAllAccessDollars(
+      ((billingConfig.defaultAllAccessFeeCents ?? DEFAULT_BILLING_CONFIG.defaultAllAccessFeeCents) / 100).toFixed(2)
+    );
+    setLeagueIncludesAllTournaments(false);
     setLeaguePerTournDollars((billingConfig.defaultPerTournamentFeeCents / 100).toFixed(2));
     setLeagueAnnualPaid(true);
     setLeagueCredits(10);
@@ -458,6 +474,10 @@ export const SiteAdminSettingsPage: React.FC = () => {
     setLeagueBillingModel(l.billingModel);
     setLeagueStatus(l.licenseStatus);
     setLeagueAnnualDollars((l.annualFeeCents / 100).toFixed(2));
+    setLeagueAllAccessDollars(
+      ((l.allAccessFeeCents ?? billingConfig.defaultAllAccessFeeCents ?? DEFAULT_BILLING_CONFIG.defaultAllAccessFeeCents) / 100).toFixed(2)
+    );
+    setLeagueIncludesAllTournaments(Boolean(l.includesAllTournaments));
     setLeaguePerTournDollars((l.perTournamentFeeCents / 100).toFixed(2));
     setLeagueAnnualPaid(l.annualFeePaid);
     setLeagueCredits(l.tournamentCredits);
@@ -473,15 +493,20 @@ export const SiteAdminSettingsPage: React.FC = () => {
       setLeagueShortCode('OFSAA');
       setLeagueBillingModel('invoice');
       setLeagueCredits(0);
+      setLeagueIncludesAllTournaments(true);
     } else {
       setLeagueName('Ontario Volleyball Association');
       setLeagueShortCode('OVA');
       setLeagueBillingModel('credits');
       setLeagueCredits(15);
+      setLeagueIncludesAllTournaments(false);
     }
     setLeagueStatus('active');
     setLeagueAnnualPaid(true);
     setLeagueAnnualDollars((billingConfig.defaultAnnualFeeCents / 100).toFixed(2));
+    setLeagueAllAccessDollars(
+      ((billingConfig.defaultAllAccessFeeCents ?? DEFAULT_BILLING_CONFIG.defaultAllAccessFeeCents) / 100).toFixed(2)
+    );
     setLeaguePerTournDollars((billingConfig.defaultPerTournamentFeeCents / 100).toFixed(2));
     setLeagueStartsAt(todayIsoDate);
     setLeagueExpiresAt(oneYearLaterIsoDate);
@@ -501,6 +526,8 @@ export const SiteAdminSettingsPage: React.FC = () => {
       licenseStatus: leagueStatus,
       annualFeeCents: Math.max(0, Math.round((parseFloat(leagueAnnualDollars) || 0) * 100)),
       annualFeePaid: leagueAnnualPaid,
+      includesAllTournaments: leagueIncludesAllTournaments,
+      allAccessFeeCents: Math.max(0, Math.round((parseFloat(leagueAllAccessDollars) || 0) * 100)),
       perTournamentFeeCents: Math.max(
         0,
         Math.round((parseFloat(leaguePerTournDollars) || 0) * 100)
@@ -514,8 +541,8 @@ export const SiteAdminSettingsPage: React.FC = () => {
     if (res.ok && res.league) {
       setBillingMsg({
         text: editingLeagueId
-          ? `Updated league "${res.league.name}".`
-          : `Created league "${res.league.name}" (${res.league.shortCode}).`,
+          ? `Updated organization "${res.league.name}".`
+          : `Created organization "${res.league.name}" (${res.league.shortCode}).`,
       });
       resetLeagueForm();
     } else {
@@ -1318,21 +1345,27 @@ export const SiteAdminSettingsPage: React.FC = () => {
         {/* SECTION 2: LEAGUES & FEE BILLING */}
         {activeSection === 'billing' && (
           <div className="space-y-6">
-            {/* Platform Hosting & Two-Tier Fee Callout */}
+            {/* Platform Hosting & Two-Tier Organization Fee Callout */}
             <section className="bg-sky-50/80 border border-sky-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
               <div className="space-y-1">
                 <div className="font-display text-sm font-bold text-[#0b2341]">
-                  Two-Tier Fee Model · Firebase Charges Covered by Site Owner
+                  Organization Licensing Tiers · Firebase Charges Covered by Site Owner
                 </div>
                 <p className="text-slate-700 leading-relaxed max-w-3xl">
-                  <strong>1) Annual League License</strong> (e.g. OFSAA, OVA) covers the organization for the year.{' '}
-                  <strong>2) Default Per-Tournament Fee</strong> applies when organizers verify an active licensing code and pay to unlock tournament creation credits (1 credit per tournament). All Firebase hosting and database charges remain on your owner project.
+                  <strong>1) Solo Organization License</strong> covers organization access only—each tournament created in that organization must still pay the per-tournament fee.{' '}
+                  <strong>2) Organization + All-Tournaments Access</strong> includes an additional annual fee so every tournament in the organization receives included access ($0 per event).
                 </p>
               </div>
               <div className="shrink-0 bg-white border border-sky-200 rounded-xl px-4 py-2.5 text-right">
                 <div className="text-[10px] font-bold uppercase text-slate-500">Default Schedule</div>
                 <div className="font-mono font-bold text-slate-900 mt-0.5">
                   {formatCurrencyCents(billingConfig.defaultAnnualFeeCents, billingConfig.currency)}/yr
+                  {' · +'}
+                  {formatCurrencyCents(
+                    billingConfig.defaultAllAccessFeeCents ?? DEFAULT_BILLING_CONFIG.defaultAllAccessFeeCents,
+                    billingConfig.currency
+                  )}{' '}
+                  All-Events
                   {' · '}
                   {formatCurrencyCents(billingConfig.defaultPerTournamentFeeCents, billingConfig.currency)}/event
                 </div>
@@ -1452,7 +1485,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
               </div>
 
               <form onSubmit={handleSaveBillingConfig} className="space-y-4 text-xs">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                   <div>
                     <label className="font-bold text-slate-700 block mb-1.5">
                       Default Organizer Fee ($)
@@ -1470,7 +1503,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
 
                   <div>
                     <label className="font-bold text-slate-700 block mb-1.5">
-                      Annual League License ($)
+                      Annual Org License ($)
                     </label>
                     <input
                       type="number"
@@ -1479,6 +1512,21 @@ export const SiteAdminSettingsPage: React.FC = () => {
                       required
                       value={annualFeeDollars}
                       onChange={(e) => setAnnualFeeDollars(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-mono tabular-nums font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1.5">
+                      All-Tournaments Add-On ($)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      required
+                      value={allAccessFeeDollars}
+                      onChange={(e) => setAllAccessFeeDollars(e.target.value)}
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-mono tabular-nums font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white"
                     />
                   </div>
@@ -1884,8 +1932,27 @@ export const SiteAdminSettingsPage: React.FC = () => {
                                 {req.leagueName}
                               </span>
                               <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold uppercase text-[10px]">
-                                {isUnlockReq ? 'Creation Unlock' : req.requestType.replace(/_/g, ' ')}
+                                {isUnlockReq
+                                  ? 'Creation Unlock'
+                                  : req.requestType === 'upgrade_all_access'
+                                  ? 'All-Tournaments Upgrade'
+                                  : req.requestType === 'new_league'
+                                  ? 'New Organization License'
+                                  : req.requestType.replace(/_/g, ' ')}
                               </span>
+                              {(req.requestType === 'new_league' || req.requestType === 'upgrade_all_access') && (
+                                <span
+                                  className={`px-2 py-0.5 rounded font-bold uppercase text-[10px] ${
+                                    req.includesAllTournaments || req.requestType === 'upgrade_all_access'
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : 'bg-sky-50 text-sky-800 border border-sky-200'
+                                  }`}
+                                >
+                                  {req.includesAllTournaments || req.requestType === 'upgrade_all_access'
+                                    ? 'All-Tournaments Included'
+                                    : 'Solo License'}
+                                </span>
+                              )}
                               {req.licenseCode && (
                                 <span className="px-2 py-0.5 rounded bg-[#0b2341] text-white font-mono font-bold text-[10px]">
                                   Code: {req.licenseCode}
@@ -2114,7 +2181,21 @@ export const SiteAdminSettingsPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">
+                      Organization Access Tier
+                    </label>
+                    <select
+                      value={leagueIncludesAllTournaments ? 'all_access' : 'solo'}
+                      onChange={(e) => setLeagueIncludesAllTournaments(e.target.value === 'all_access')}
+                      className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    >
+                      <option value="solo">Solo License — Each Tournament Pays Per-Event Fee</option>
+                      <option value="all_access">License + All-Tournaments Access Included ($0 / event)</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     <div>
                       <label className="font-semibold text-slate-700 block mb-1">
                         Annual Fee ($)
@@ -2125,6 +2206,19 @@ export const SiteAdminSettingsPage: React.FC = () => {
                         min="0"
                         value={leagueAnnualDollars}
                         onChange={(e) => setLeagueAnnualDollars(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 font-mono tabular-nums text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">
+                        All-Access (+) ($)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={leagueAllAccessDollars}
+                        onChange={(e) => setLeagueAllAccessDollars(e.target.value)}
                         className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 font-mono tabular-nums text-slate-900"
                       />
                     </div>
@@ -2259,6 +2353,15 @@ export const SiteAdminSettingsPage: React.FC = () => {
                                 >
                                   {l.licenseStatus}
                                 </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                    l.includesAllTournaments
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                  }`}
+                                >
+                                  {l.includesAllTournaments ? 'All-Tournaments Included' : 'Solo License (Per-Event)'}
+                                </span>
                               </div>
                               <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                                 <span>{l.contactEmail}</span>
@@ -2312,9 +2415,17 @@ export const SiteAdminSettingsPage: React.FC = () => {
 
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-50 border border-slate-100 rounded-lg p-2.5 text-[11px]">
                             <div>
-                              <div className="text-slate-500">Annual License</div>
+                              <div className="text-slate-500">
+                                Annual License{l.includesAllTournaments ? ' + All-Access' : ' (Solo)'}
+                              </div>
                               <div className="font-mono font-bold text-slate-900">
-                                {formatCurrencyCents(l.annualFeeCents, billingConfig.currency)}
+                                {formatCurrencyCents(
+                                  l.annualFeeCents +
+                                    (l.includesAllTournaments
+                                      ? l.allAccessFeeCents ?? billingConfig.defaultAllAccessFeeCents
+                                      : 0),
+                                  billingConfig.currency
+                                )}
                                 <span className="ml-1 font-sans font-semibold text-[10px] text-slate-500">
                                   ({l.annualFeePaid ? 'Paid' : 'Due'})
                                 </span>
@@ -2323,15 +2434,23 @@ export const SiteAdminSettingsPage: React.FC = () => {
                             <div>
                               <div className="text-slate-500">Per-Tournament</div>
                               <div className="font-mono font-bold text-slate-900">
-                                {formatCurrencyCents(l.perTournamentFeeCents, billingConfig.currency)}
+                                {l.includesAllTournaments
+                                  ? 'Included ($0)'
+                                  : formatCurrencyCents(l.perTournamentFeeCents, billingConfig.currency)}
                               </div>
                             </div>
                             <div>
                               <div className="text-slate-500">
-                                {l.billingModel === 'credits' ? 'Credits Left' : 'Unbilled Usage'}
+                                {l.includesAllTournaments
+                                  ? 'Access Scope'
+                                  : l.billingModel === 'credits'
+                                  ? 'Credits Left'
+                                  : 'Unbilled Usage'}
                               </div>
                               <div className="font-mono font-bold text-[#0b2341]">
-                                {l.billingModel === 'credits'
+                                {l.includesAllTournaments
+                                  ? 'All Org Events'
+                                  : l.billingModel === 'credits'
                                   ? `${l.tournamentCredits} credits`
                                   : formatCurrencyCents(l.unbilledFeesCents, billingConfig.currency)}
                               </div>

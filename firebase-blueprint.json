@@ -356,7 +356,8 @@
       "description": "Platform default annual league license fee, per-tournament fee, and enforcement rules managed by Main Site Admin",
       "type": "object",
       "properties": {
-        "defaultAnnualFeeCents": { "type": "number", "description": "Default annual license fee in cents" },
+        "defaultAnnualFeeCents": { "type": "number", "description": "Default solo annual organization license fee in cents" },
+        "defaultAllAccessFeeCents": { "type": "number", "description": "Additional annual fee in cents granting all tournaments in an organization included access" },
         "defaultPerTournamentFeeCents": { "type": "number", "description": "Default per-tournament fee in cents" },
         "currency": { "type": "string", "enum": ["CAD", "USD"] },
         "enforceLicensing": { "type": "boolean" },
@@ -376,7 +377,7 @@
     },
     "LeagueOrganization": {
       "title": "LeagueOrganization",
-      "description": "Licensed league or association (e.g. OFSAA, OVA) with annual licensing and per-tournament fees",
+      "description": "Licensed athletic league or organization with solo license or all-tournaments access tier",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 100 },
@@ -390,6 +391,8 @@
         "licenseExpiresAt": { "type": "string", "maxLength": 32 },
         "annualFeeCents": { "type": "number" },
         "annualFeePaid": { "type": "boolean" },
+        "includesAllTournaments": { "type": "boolean" },
+        "allAccessFeeCents": { "type": "number" },
         "perTournamentFeeCents": { "type": "number" },
         "tournamentCredits": { "type": "number" },
         "tournamentsCreatedCount": { "type": "number" },
@@ -465,7 +468,8 @@
         "leagueId": { "type": "string", "maxLength": 128 },
         "leagueName": { "type": "string", "maxLength": 120 },
         "licenseCode": { "type": "string", "maxLength": 64 },
-        "requestType": { "type": "string", "enum": ["organizer_unlock", "new_league", "annual_renewal", "credit_pack", "invoice_payment"] },
+        "requestType": { "type": "string", "enum": ["organizer_unlock", "new_league", "annual_renewal", "upgrade_all_access", "credit_pack", "invoice_payment"] },
+        "includesAllTournaments": { "type": "boolean" },
         "creditsRequested": { "type": "number" },
         "amountCents": { "type": "number" },
         "currency": { "type": "string", "enum": ["CAD", "USD"] },

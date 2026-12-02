@@ -399,6 +399,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 const team1 = teamsMap.get(match.team1Id);
                 const team2 = teamsMap.get(match.team2Id);
                 const isFinal = match.status === 'final';
+                const isLive = match.status === 'in_progress';
+                const hasScoresToDisplay = isFinal || isLive;
                 const isT1Winner = match.winnerId && match.winnerId === match.team1Id;
                 const isT2Winner = match.winnerId && match.winnerId === match.team2Id;
                 const isHighlighted = highlightedMatchId === match.id;
@@ -508,6 +510,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                             <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                             Final
                           </span>
+                        ) : isLive ? (
+                          <span className="text-[11px] font-bold uppercase tracking-wide text-amber-800 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+                            Live
+                          </span>
                         ) : (
                           <span className="text-[11px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
                             Scheduled
@@ -561,10 +567,12 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                                 ? 'bg-t-primary text-t-accent shadow-sm ring-1 ring-t-accent/40'
                                 : isFinal
                                 ? 'bg-slate-100 text-slate-600'
+                                : isLive
+                                ? 'bg-amber-50 text-amber-900 border border-amber-200'
                                 : 'bg-slate-50 text-slate-300 border border-dashed border-slate-200 text-xl'
                             }`}
                           >
-                            {isFinal ? match.team1SetsWon ?? 0 : '—'}
+                            {hasScoresToDisplay ? match.team1SetsWon ?? 0 : '—'}
                           </span>
                         </div>
                       </div>
@@ -602,24 +610,27 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                                 ? 'bg-t-primary text-t-accent shadow-sm ring-1 ring-t-accent/40'
                                 : isFinal
                                 ? 'bg-slate-100 text-slate-600'
+                                : isLive
+                                ? 'bg-amber-50 text-amber-900 border border-amber-200'
                                 : 'bg-slate-50 text-slate-300 border border-dashed border-slate-200 text-xl'
                             }`}
                           >
-                            {isFinal ? match.team2SetsWon ?? 0 : '—'}
+                            {hasScoresToDisplay ? match.team2SetsWon ?? 0 : '—'}
                           </span>
                         </div>
                       </div>
                     </div>
 
                     {/* Set-by-Set Breakdown */}
-                    {isFinal && match.sets && match.sets.length > 0 && (
+                    {hasScoresToDisplay && match.sets && match.sets.length > 0 && (
                       <div className="pt-2.5 mt-1 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <span className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">
-                          Set Scores:
+                          {isLive ? 'Live Set Scores:' : 'Set Scores:'}
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                           {match.sets.map((s, idx) => {
                             const isT1SetWinner = s.team1Score > s.team2Score;
+                            const isT2SetWinner = s.team2Score > s.team1Score;
                             return (
                               <div
                                 key={idx}
@@ -638,7 +649,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                                 <span className="text-slate-300">-</span>
                                 <span
                                   className={
-                                    !isT1SetWinner ? 'text-t-primary font-black' : 'text-slate-600'
+                                    isT2SetWinner ? 'text-t-primary font-black' : 'text-slate-600'
                                   }
                                 >
                                   {s.team2Score}
