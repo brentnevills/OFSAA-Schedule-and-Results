@@ -561,6 +561,24 @@ const VALID_FORMATS: TournamentFormat[] = [
 
 type CloudLogosMap = Record<string, { url: string; version: string }>;
 
+export function getAppBasePathname(): string {
+  if (typeof window === 'undefined') return '/';
+  let pathname = window.location.pathname || '/';
+  pathname = pathname.replace(/\/t\/[a-zA-Z0-9_-]{1,100}\/?$/, '/');
+  pathname = pathname.replace(/\/(?:index|404)\.html$/i, '/');
+  if (!pathname.endsWith('/')) {
+    pathname = `${pathname}/`;
+  }
+  return pathname || '/';
+}
+
+export function buildAppRelativeUrl(query?: string): string {
+  const basePath = getAppBasePathname();
+  if (!query) return basePath;
+  const cleanQuery = query.startsWith('?') ? query.slice(1) : query;
+  return cleanQuery ? `${basePath}?${cleanQuery}` : basePath;
+}
+
 export function parseTournamentIdFromLocation(): string | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -569,7 +587,7 @@ export function parseTournamentIdFromLocation(): string | null {
     if (tParam && TOURNAMENT_ID_REGEX.test(tParam.trim())) {
       return tParam.trim();
     }
-    const pathMatch = window.location.pathname.match(/^\/t\/([a-zA-Z0-9_-]{1,100})\/?$/);
+    const pathMatch = window.location.pathname.match(/\/t\/([a-zA-Z0-9_-]{1,100})\/?$/);
     if (pathMatch && pathMatch[1]) {
       return pathMatch[1];
     }
@@ -592,8 +610,8 @@ export function parseHomeViewFromLocation(): HomeViewMode {
 }
 
 export function getShareableTournamentUrl(tournamentId: string): string {
-  if (typeof window === 'undefined') return `/?t=${encodeURIComponent(tournamentId)}`;
-  return `${window.location.origin}/?t=${encodeURIComponent(tournamentId)}`;
+  if (typeof window === 'undefined') return `?t=${encodeURIComponent(tournamentId)}`;
+  return `${window.location.origin}${buildAppRelativeUrl(`t=${encodeURIComponent(tournamentId)}`)}`;
 }
 
 function generateTournamentSlugId(name: string): string {
@@ -1134,7 +1152,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setIsLoading(true);
     setActiveTournamentId(cleanId);
     if (typeof window !== 'undefined') {
-      const nextUrl = `/?t=${encodeURIComponent(cleanId)}`;
+      const nextUrl = buildAppRelativeUrl(`t=${encodeURIComponent(cleanId)}`);
       if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
         window.history.pushState({ tournamentId: cleanId }, '', nextUrl);
       }
@@ -1148,8 +1166,9 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setActiveTournamentId(null);
     setHomeView('hub');
     if (typeof window !== 'undefined') {
-      if (window.location.search || window.location.pathname !== '/') {
-        window.history.pushState({}, '', '/');
+      const nextUrl = buildAppRelativeUrl();
+      if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+        window.history.pushState({}, '', nextUrl);
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -1166,7 +1185,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setDesignPlanTarget(options.plan);
       }
       if (typeof window !== 'undefined') {
-        const nextUrl = '/?view=design';
+        const nextUrl = buildAppRelativeUrl('view=design');
         if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
           window.history.pushState({ view: 'design' }, '', nextUrl);
         }
@@ -1192,7 +1211,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setActiveTournamentId(null);
     setHomeView('site-admin');
     if (typeof window !== 'undefined') {
-      const nextUrl = '/?view=site-admin';
+      const nextUrl = buildAppRelativeUrl('view=site-admin');
       if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
         window.history.pushState({ view: 'site-admin' }, '', nextUrl);
       }
@@ -1337,7 +1356,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
       setHomeView('design');
       if (typeof window !== 'undefined') {
-        const nextUrl = '/?view=design';
+        const nextUrl = buildAppRelativeUrl('view=design');
         if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
           window.history.pushState({ view: 'design' }, '', nextUrl);
         }
@@ -1548,7 +1567,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (homeView === 'site-admin' && !isSuperAdmin) {
       setHomeView('hub');
       if (typeof window !== 'undefined' && window.location.search.includes('view=site-admin')) {
-        window.history.replaceState({}, '', '/');
+        window.history.replaceState({}, '', buildAppRelativeUrl());
       }
     }
   }, [authReady, homeView, isSuperAdmin]);

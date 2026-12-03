@@ -4,6 +4,7 @@ import {
   CreateStudioDraft,
   CreateTournamentInput,
   DEFAULT_BILLING_CONFIG,
+  buildAppRelativeUrl,
   useTournament,
   extractSaveErrorMessage,
 } from '../context/TournamentContext';
@@ -450,7 +451,7 @@ export const DesignPage: React.FC = () => {
     if (status === 'cancelled') {
       setShowBillingPanel(true);
       setBillingNotice({ text: 'Card checkout was cancelled. No charge was made.', error: true });
-      window.history.replaceState({ view: 'design' }, '', '/?view=design');
+      window.history.replaceState({ view: 'design' }, '', buildAppRelativeUrl('view=design'));
       window.setTimeout(() => {
         billingSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 80);
@@ -472,7 +473,7 @@ export const DesignPage: React.FC = () => {
             error: true,
           });
         }
-        window.history.replaceState({ view: 'design' }, '', '/?view=design');
+        window.history.replaceState({ view: 'design' }, '', buildAppRelativeUrl('view=design'));
         window.setTimeout(() => {
           billingSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }, 80);

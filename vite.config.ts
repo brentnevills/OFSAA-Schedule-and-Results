@@ -3,9 +3,18 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+function resolveBasePath(): string {
+  const explicitBase = (process.env.VITE_BASE || '').trim();
+  if (explicitBase) {
+    const withLeading =
+      explicitBase.startsWith('/') || explicitBase === './' ? explicitBase : `/${explicitBase}`;
+    return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
+  }
+  return './';
+}
+
 export default defineConfig(() => {
-  const isGitHub = process.env.GITHUB_ACTIONS === 'true' || process.env.GITHUB_PAGES === 'true';
-  const base = isGitHub ? '/OFSAA-Schedule-and-Results/' : './';
+  const base = resolveBasePath();
 
   return {
     base,
