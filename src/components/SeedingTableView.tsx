@@ -1,17 +1,25 @@
 import React, { useMemo, useState } from 'react';
 import { useTournament, extractSaveErrorMessage } from '../context/TournamentContext';
 import { TeamLogo } from './TeamLogo';
-import { ListOrdered, Edit3, CheckCircle2, Clock, UserPlus } from 'lucide-react';
+import { ListOrdered, Edit3, CheckCircle2, Clock, UserPlus, RefreshCw } from 'lucide-react';
 
 interface SeedingTableViewProps {
   onOpenTeamModal: (teamId: string) => void;
 }
 
 export const SeedingTableView: React.FC<SeedingTableViewProps> = ({ onOpenTeamModal }) => {
-  const { tournament, isAdmin, updateTeamSeed, updateTeam, standingsByPool } = useTournament();
+  const {
+    tournament,
+    isAdmin,
+    updateTeamSeed,
+    updateTeam,
+    rebalancePoolsBySeed,
+    standingsByPool,
+  } = useTournament();
   const [seedingNotice, setSeedingNotice] = useState<{ text: string; error?: boolean } | null>(
     null
   );
+  const [isRebalancing, setIsRebalancing] = useState(false);
 
   const sortedTeams = useMemo(
     () => [...tournament.teams].sort((a, b) => a.seed - b.seed),
@@ -76,6 +84,25 @@ export const SeedingTableView: React.FC<SeedingTableViewProps> = ({ onOpenTeamMo
     }
   };
 
+  const handleRebalancePools = async () => {
+    if (isRebalancing) return;
+    setIsRebalancing(true);
+    try {
+      await rebalancePoolsBySeed();
+      setSeedingNotice({
+        text: 'Pools re-balanced to seed order and match schedule updated.',
+      });
+      setTimeout(() => setSeedingNotice(null), 3500);
+    } catch (err) {
+      setSeedingNotice({
+        text: `Failed to sync pools: ${extractSaveErrorMessage(err)}`,
+        error: true,
+      });
+    } finally {
+      setIsRebalancing(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Card */}
@@ -137,9 +164,20 @@ export const SeedingTableView: React.FC<SeedingTableViewProps> = ({ onOpenTeamMo
               </p>
             </div>
             {isAdmin && (
-              <span className="text-[11px] font-bold text-t-primary bg-t-accent-soft border border-t-accent/40 px-2.5 py-1 rounded-lg self-start">
-                Click any slot to edit team
-              </span>
+              <div className="flex flex-wrap items-center gap-2 self-start">
+                <button
+                  type="button"
+                  onClick={handleRebalancePools}
+                  disabled={isRebalancing}
+                  className="text-[11px] font-bold text-slate-700 hover:text-t-primary bg-slate-100 hover:bg-t-accent-soft border border-slate-200 hover:border-t-accent/40 px-2.5 py-1 rounded-lg inline-flex items-center gap-1 transition-colors disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isRebalancing ? 'animate-spin' : ''}`} />
+                  <span>{isRebalancing ? 'Syncing...' : 'Sync Pools by Seed'}</span>
+                </button>
+                <span className="text-[11px] font-bold text-t-primary bg-t-accent-soft border border-t-accent/40 px-2.5 py-1 rounded-lg">
+                  Click any slot to edit team
+                </span>
+              </div>
             )}
           </div>
 

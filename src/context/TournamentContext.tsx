@@ -5,6 +5,7 @@ import {
   MatchSourceSpec,
   MatchStatus,
   PoolId,
+  RepoolDefinition,
   SetScore,
   Team,
   TeamStanding,
@@ -48,6 +49,12 @@ import {
   createTournamentFromConfig,
   getStructureForFormat,
 } from '../data/defaultData';
+import {
+  appendPoolMatchesForTeams,
+  generateMatchesForConfig,
+  getPoolSlotPosition,
+  hasAnyScoredOrLiveMatch,
+} from '../utils/tournamentGenerator';
 import {
   db,
   auth,
@@ -404,12 +411,18 @@ interface TournamentContextType {
   updateTeam: (teamId: string, updates: Partial<Team>) => Promise<void>;
   updateTeamSeed: (teamId: string, newSeed: number) => Promise<void>;
   saveTeamWithSeed: (teamId: string, updates: Partial<Team>, newSeed?: number) => Promise<void>;
+  saveTeamWithPlacement: (
+    teamId: string,
+    updates: Partial<Team>,
+    placement?: { seed?: number; pool?: PoolId; poolPosition?: number }
+  ) => Promise<void>;
   addTeam: (teamData: {
     schoolName: string;
     teamNickname?: string;
     association?: string;
     seed?: number;
     pool?: PoolId;
+    poolPosition?: number;
     logoUrl?: string;
     accentColor?: string;
     isQualified?: boolean;
@@ -418,11 +431,14 @@ interface TournamentContextType {
     schoolName: string;
     teamNickname?: string;
     association?: string;
+    seed?: number;
     pool?: PoolId;
+    poolPosition?: number;
     logoUrl?: string;
     accentColor?: string;
     isQualified?: boolean;
   }) => Promise<void>;
+  rebalancePoolsBySeed: () => Promise<void>;
   removeTeam: (teamId: string) => Promise<void>;
   deleteTeamById: (teamId: string) => Promise<void>;
   updateMatchScore: (
@@ -4799,6 +4815,141 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
   };
 
+  const normalizePoolSlotsByPool = (teamsList: Team[], isDirectBracket: boolean): Team[] => {
+    if (isDirectBracket) {
+      return [...teamsList]
+        .sort((a, b) => a.seed - b.seed)
+        .map((t) => ({
+          ...t,
+          pool: 'DRAW',
+          poolSlot: `#${t.seed}`,
+        }));
+    }
+
+    const byPool = new Map<string, Team[]>();
+    for (const t of teamsList) {
+      const p = t.pool && t.pool !== 'DRAW' && t.pool !== 'NONE' ? t.pool : 'A';
+      const arr = byPool.get(p) || [];
+      arr.push({ ...t, pool: p });
+      byPool.set(p, arr);
+    }
+
+    const normalizedById = new Map<string, Team>();
+    for (const [poolId, pTeams] of byPool.entries()) {
+      const sorted = [...pTeams].sort(
+        (a, b) => getPoolSlotPosition(a) - getPoolSlotPosition(b) || a.seed - b.seed
+      );
+      sorted.forEach((team, idx) => {
+        normalizedById.set(team.id, {
+          ...team,
+          pool: poolId,
+          poolSlot: `${poolId}${idx + 1}`,
+        });
+      });
+    }
+
+    return [...teamsList]
+      .map((t) => normalizedById.get(t.id) || t)
+      .sort((a, b) => a.seed - b.seed);
+  };
+
+  const syncScheduleAfterRosterChange = (params: {
+    nextTeams: Team[];
+    nextStruct: TournamentStructureConfig;
+    prevMatches: Match[];
+    prevRepools?: RepoolDefinition[];
+    affectedPools?: string[];
+    removedTeamId?: string;
+    movedOutTeamPools?: Array<{ teamId: string; fromPool: string }>;
+  }): { matches: Match[]; repools: RepoolDefinition[] } => {
+    const {
+      nextTeams,
+      nextStruct,
+      prevMatches,
+      prevRepools,
+      affectedPools = [],
+      removedTeamId,
+      movedOutTeamPools = [],
+    } = params;
+
+    const venues =
+      tournament.venues && tournament.venues.length > 0 ? tournament.venues : DEFAULT_VENUES;
+    const dayLabels =
+      tournament.dayLabels && tournament.dayLabels.length > 0
+        ? tournament.dayLabels
+        : DEFAULT_DAY_LABELS;
+
+    const hasScored = hasAnyScoredOrLiveMatch(prevMatches);
+    const isManualOrCustom = nextStruct.formatMode === 'custom';
+
+    // When no matches have scores/live play yet and format is managed, cleanly rebuild draw & schedule
+    if (!hasScored && !isManualOrCustom) {
+      const generated = generateMatchesForConfig(nextStruct, nextTeams, venues, dayLabels);
+      return {
+        matches: generated.matches,
+        repools: generated.repools || [],
+      };
+    }
+
+    // Preserve scored/live matches; strip only unplayed pool/roster matches for removed or moved teams
+    let workingMatches = [...prevMatches];
+
+    if (removedTeamId) {
+      workingMatches = workingMatches
+        .filter((m) => {
+          const involvesRemoved = m.team1Id === removedTeamId || m.team2Id === removedTeamId;
+          if (!involvesRemoved) return true;
+          const isUnplayed =
+            m.status === 'scheduled' && (!Array.isArray(m.sets) || m.sets.length === 0);
+          return !isUnplayed;
+        })
+        .map((m) => {
+          if (m.team1Id !== removedTeamId && m.team2Id !== removedTeamId) return m;
+          const cleaned: Match = {
+            ...m,
+            team1Id: m.team1Id === removedTeamId ? 'TBD' : m.team1Id,
+            team2Id: m.team2Id === removedTeamId ? 'TBD' : m.team2Id,
+          };
+          if (cleaned.winnerId === removedTeamId) delete cleaned.winnerId;
+          if (cleaned.loserId === removedTeamId) delete cleaned.loserId;
+          return cleaned;
+        });
+    }
+
+    if (movedOutTeamPools.length > 0) {
+      workingMatches = workingMatches.filter((m) => {
+        if (m.stage !== 'pool') return true;
+        const isUnplayed =
+          m.status === 'scheduled' && (!Array.isArray(m.sets) || m.sets.length === 0);
+        if (!isUnplayed) return true;
+        const movedMatch = movedOutTeamPools.some(
+          (mv) =>
+            m.pool === mv.fromPool && (m.team1Id === mv.teamId || m.team2Id === mv.teamId)
+        );
+        return !movedMatch;
+      });
+    }
+
+    const poolsToSchedule = Array.from(
+      new Set(affectedPools.filter((p) => p && p !== 'DRAW' && p !== 'NONE'))
+    );
+    if (poolsToSchedule.length > 0) {
+      workingMatches = appendPoolMatchesForTeams({
+        affectedPools: poolsToSchedule,
+        teams: nextTeams,
+        existingMatches: workingMatches,
+        config: nextStruct,
+        venues,
+        dayLabels,
+      });
+    }
+
+    return {
+      matches: workingMatches,
+      repools: prevRepools || tournament.structureConfig?.repools || [],
+    };
+  };
+
   const updateTeam = async (teamId: string, updates: Partial<Team>) => {
     const updatedTeams = tournament.teams.map((t) =>
       t.id === teamId ? { ...t, ...updates } : t
@@ -4809,220 +4960,223 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     );
   };
 
-  const saveTeamWithSeed = async (teamId: string, updates: Partial<Team>, newSeed?: number) => {
+  const saveTeamWithPlacement = async (
+    teamId: string,
+    updates: Partial<Team>,
+    placement?: { seed?: number; pool?: PoolId; poolPosition?: number }
+  ) => {
     const currentTeam = tournament.teams.find((t) => t.id === teamId);
     if (!currentTeam) return;
 
-    const targetSeed = newSeed !== undefined ? newSeed : currentTeam.seed;
-    const poolCount = tournament.structureConfig?.poolCount || 4;
+    const baseStruct = sanitizeStructureConfig(
+      tournament.structureConfig,
+      tournament.format,
+      tournament.teams
+    );
+    const curMode = baseStruct.formatMode || tournament.format;
+    const isDirectBracket =
+      curMode === 'bracket_only' || curMode === 'double_elimination';
+    const isPowerPool = curMode === 'power_pools_bracket';
+    const poolCount = Math.max(1, baseStruct.poolCount || 4);
 
-    if (targetSeed !== currentTeam.seed) {
-      const otherTeam = tournament.teams.find((t) => t.seed === targetSeed && t.id !== teamId);
-      if (otherTeam) {
-        const updatedTeams = tournament.teams.map((t) => {
-          if (t.id === otherTeam.id) {
-            return {
-              ...t,
-              ...updates,
-              seed: otherTeam.seed,
-              pool: otherTeam.pool,
-              poolSlot: otherTeam.poolSlot,
-            };
+    const targetSeed =
+      placement?.seed !== undefined
+        ? Math.max(1, Math.min(tournament.teams.length, Math.round(placement.seed)))
+        : currentTeam.seed;
+    const seedChanged = targetSeed !== currentTeam.seed;
+
+    const oldPool = currentTeam.pool;
+    const oldPos = getPoolSlotPosition(currentTeam);
+    const targetPool = isDirectBracket ? 'DRAW' : placement?.pool || currentTeam.pool;
+    const targetPos =
+      isDirectBracket
+        ? targetSeed
+        : placement?.poolPosition !== undefined
+        ? Math.max(1, Math.round(placement.poolPosition))
+        : oldPos;
+    const poolChanged = !isDirectBracket && targetPool !== oldPool;
+    const posChanged = !isDirectBracket && targetPos !== oldPos;
+
+    // Profile-only edit (no seed, pool, or pool position changed)
+    if (!seedChanged && !poolChanged && !posChanged) {
+      const updatedTeams = tournament.teams.map((t) =>
+        t.id === teamId ? { ...t, ...updates } : t
+      );
+      await saveTournament(
+        { ...tournament, teams: updatedTeams },
+        { allowLogoClearForTeamIds: updates.logoUrl !== undefined ? [teamId] : [] }
+      );
+      return;
+    }
+
+    let workingTeams = tournament.teams.map((t) =>
+      t.id === teamId ? { ...t, ...updates } : { ...t }
+    );
+    const editedTeam = workingTeams.find((t) => t.id === teamId)!;
+    const movedOutTeamPools: Array<{ teamId: string; fromPool: string }> = [];
+    const affectedPools = new Set<string>();
+
+    // Case 1: Only Seed changed (and Pool/Position were not independently overridden)
+    if (seedChanged && !poolChanged && !posChanged) {
+      const seedHolder = workingTeams.find(
+        (t) => t.seed === targetSeed && t.id !== teamId
+      );
+      if (seedHolder) {
+        const prevHolderPool = seedHolder.pool;
+        const prevHolderSlot = seedHolder.poolSlot;
+        const prevHolderSeed = seedHolder.seed;
+
+        seedHolder.seed = currentTeam.seed;
+        seedHolder.pool = oldPool;
+        seedHolder.poolSlot = currentTeam.poolSlot;
+
+        editedTeam.seed = prevHolderSeed;
+        editedTeam.pool = prevHolderPool;
+        editedTeam.poolSlot = prevHolderSlot;
+
+        if (!isDirectBracket && oldPool !== prevHolderPool) {
+          affectedPools.add(oldPool);
+          affectedPools.add(prevHolderPool);
+          movedOutTeamPools.push(
+            { teamId: editedTeam.id, fromPool: oldPool },
+            { teamId: seedHolder.id, fromPool: prevHolderPool }
+          );
+        }
+      } else {
+        const slotInfo = isDirectBracket
+          ? { pool: 'DRAW', slot: `#${targetSeed}` }
+          : getPoolAndSlotForSeed(
+              targetSeed,
+              workingTeams.length,
+              poolCount,
+              isPowerPool
+            );
+        editedTeam.seed = targetSeed;
+        editedTeam.pool = slotInfo.pool;
+        editedTeam.poolSlot = slotInfo.slot;
+        if (!isDirectBracket) {
+          affectedPools.add(oldPool);
+          affectedPools.add(slotInfo.pool);
+          if (oldPool !== slotInfo.pool) {
+            movedOutTeamPools.push({ teamId: editedTeam.id, fromPool: oldPool });
           }
-          if (t.id === currentTeam.id) {
-            return {
-              ...t,
-              schoolName: otherTeam.schoolName,
-              teamNickname: otherTeam.teamNickname,
-              name: otherTeam.name,
-              association: otherTeam.association,
-              logoUrl: otherTeam.logoUrl,
-              accentColor: otherTeam.accentColor,
-              isQualified: otherTeam.isQualified,
-              seed: currentTeam.seed,
-              pool: currentTeam.pool,
-              poolSlot: currentTeam.poolSlot,
-            };
-          }
-          return t;
-        });
-        await saveTournament(
-          { ...tournament, teams: updatedTeams },
-          { allowLogoClearForTeamIds: updates.logoUrl !== undefined ? [otherTeam.id] : [] }
+        }
+      }
+    } else {
+      // Case 2: Explicit Pool and/or Pool Position edit (optionally alongside a Seed edit)
+      if (seedChanged) {
+        const seedHolder = workingTeams.find(
+          (t) => t.seed === targetSeed && t.id !== teamId
         );
-        return;
+        if (seedHolder) {
+          seedHolder.seed = currentTeam.seed;
+        }
+        editedTeam.seed = targetSeed;
+      }
+
+      if (!isDirectBracket && (poolChanged || posChanged)) {
+        const destPoolTeams = workingTeams.filter(
+          (t) => t.pool === targetPool && t.id !== teamId
+        );
+        const slotHolder = destPoolTeams.find(
+          (t) => getPoolSlotPosition(t) === targetPos
+        );
+
+        if (poolChanged) {
+          affectedPools.add(oldPool);
+          affectedPools.add(targetPool);
+          movedOutTeamPools.push({ teamId: editedTeam.id, fromPool: oldPool });
+
+          if (slotHolder) {
+            // Swap pool & slot position directly between the two teams
+            const holderOrigSlot = slotHolder.poolSlot;
+            slotHolder.pool = oldPool;
+            slotHolder.poolSlot = currentTeam.poolSlot;
+            movedOutTeamPools.push({ teamId: slotHolder.id, fromPool: targetPool });
+
+            editedTeam.pool = targetPool;
+            editedTeam.poolSlot = holderOrigSlot || `${targetPool}${targetPos}`;
+          } else {
+            // Move into targetPool at chosen position (e.g. Add to End) & compact both pools
+            destPoolTeams
+              .filter((t) => getPoolSlotPosition(t) >= targetPos)
+              .forEach((t) => {
+                t.poolSlot = `${targetPool}${getPoolSlotPosition(t) + 1}`;
+              });
+            editedTeam.pool = targetPool;
+            editedTeam.poolSlot = `${targetPool}${targetPos}`;
+          }
+        } else if (posChanged) {
+          // Reorder inside same pool
+          affectedPools.add(targetPool);
+          if (slotHolder) {
+            const holderOrigSlot = slotHolder.poolSlot;
+            slotHolder.poolSlot = currentTeam.poolSlot;
+            editedTeam.poolSlot = holderOrigSlot || `${targetPool}${targetPos}`;
+          } else {
+            editedTeam.poolSlot = `${targetPool}${targetPos}`;
+          }
+        }
       }
     }
 
-    const curMode = tournament.structureConfig?.formatMode || tournament.format;
-    const isDirectBracket = curMode === 'bracket_only' || curMode === 'double_elimination';
-    const isPowerPool = curMode === 'power_pools_bracket';
-    const fallbackSlot =
-      newSeed !== undefined
-        ? isDirectBracket
-          ? { pool: 'DRAW', slot: `#${newSeed}` }
-          : getPoolAndSlotForSeed(newSeed, tournament.teams.length, poolCount, isPowerPool)
-        : null;
-    const updatedTeams = tournament.teams.map((t) => {
-      if (t.id === teamId) {
-        return {
-          ...t,
-          ...updates,
-          ...(newSeed !== undefined && fallbackSlot
-            ? { seed: newSeed, pool: fallbackSlot.pool, poolSlot: fallbackSlot.slot }
-            : {}),
-        };
-      }
-      return t;
+    const finalTeams = normalizePoolSlotsByPool(workingTeams, isDirectBracket);
+    const nextStruct: TournamentStructureConfig = {
+      ...baseStruct,
+      teamCount: finalTeams.length,
+    };
+
+    const syncedSchedule = syncScheduleAfterRosterChange({
+      nextTeams: finalTeams,
+      nextStruct,
+      prevMatches: tournament.matches,
+      prevRepools: tournament.structureConfig?.repools,
+      affectedPools: Array.from(affectedPools),
+      movedOutTeamPools,
     });
+
+    const finalStruct: TournamentStructureConfig = {
+      ...nextStruct,
+      repools: syncedSchedule.repools,
+    };
+
+    lastAutoAdvanceSigRef.current = '';
     await saveTournament(
-      { ...tournament, teams: updatedTeams },
+      {
+        ...tournament,
+        structureConfig: finalStruct,
+        teams: finalTeams,
+        matches: syncedSchedule.matches,
+      },
       { allowLogoClearForTeamIds: updates.logoUrl !== undefined ? [teamId] : [] }
+    );
+  };
+
+  const saveTeamWithSeed = async (
+    teamId: string,
+    updates: Partial<Team>,
+    newSeed?: number
+  ) => {
+    await saveTeamWithPlacement(
+      teamId,
+      updates,
+      newSeed !== undefined ? { seed: newSeed } : undefined
     );
   };
 
   const updateTeamSeed = async (teamId: string, newSeed: number) => {
     const currentTeam = tournament.teams.find((t) => t.id === teamId);
     if (!currentTeam || currentTeam.seed === newSeed) return;
-
-    const otherTeam = tournament.teams.find((t) => t.seed === newSeed && t.id !== teamId);
-    const poolCount = tournament.structureConfig?.poolCount || 4;
-
-    if (otherTeam) {
-      const updatedTeams = tournament.teams.map((t) => {
-        if (t.id === currentTeam.id) {
-          return {
-            ...t,
-            schoolName: otherTeam.schoolName,
-            teamNickname: otherTeam.teamNickname,
-            name: otherTeam.name,
-            association: otherTeam.association,
-            logoUrl: otherTeam.logoUrl,
-            accentColor: otherTeam.accentColor,
-            isQualified: otherTeam.isQualified,
-          };
-        }
-        if (t.id === otherTeam.id) {
-          return {
-            ...t,
-            schoolName: currentTeam.schoolName,
-            teamNickname: currentTeam.teamNickname,
-            name: currentTeam.name,
-            association: currentTeam.association,
-            logoUrl: currentTeam.logoUrl,
-            accentColor: currentTeam.accentColor,
-            isQualified: currentTeam.isQualified,
-          };
-        }
-        return t;
-      });
-      await saveTournament({ ...tournament, teams: updatedTeams });
-    } else {
-      const curMode = tournament.structureConfig?.formatMode || tournament.format;
-      const isDirectBracket = curMode === 'bracket_only' || curMode === 'double_elimination';
-      const isPowerPool = curMode === 'power_pools_bracket';
-      const slotInfo = isDirectBracket
-        ? { pool: 'DRAW', slot: `#${newSeed}` }
-        : getPoolAndSlotForSeed(newSeed, tournament.teams.length, poolCount, isPowerPool);
-      const updatedTeams = tournament.teams.map((t) =>
-        t.id === teamId
-          ? { ...t, seed: newSeed, pool: slotInfo.pool, poolSlot: slotInfo.slot }
-          : t
-      );
-      await saveTournament({ ...tournament, teams: updatedTeams });
-    }
-  };
-
-  const addTeam = async (teamData: {
-    schoolName: string;
-    teamNickname?: string;
-    association?: string;
-    seed?: number;
-    pool?: PoolId;
-    logoUrl?: string;
-    accentColor?: string;
-    isQualified?: boolean;
-  }) => {
-    const trimmedSchool = teamData.schoolName.trim();
-    const nickname = (teamData.teamNickname || '').trim();
-    const fullName = nickname ? `${trimmedSchool} ${nickname}` : trimmedSchool;
-    const targetSeed = teamData.seed;
-
-    let targetTeam: Team | undefined;
-    if (targetSeed) {
-      targetTeam = tournament.teams.find((t) => t.seed === targetSeed);
-    }
-    if (!targetTeam) {
-      targetTeam = tournament.teams.find((t) => !t.isQualified || t.name.includes('TBD'));
-    }
-
-    if (targetTeam) {
-      if (targetTeam.isQualified && targetSeed) {
-        const placeholder = tournament.teams.find(
-          (t) => !t.isQualified && t.id !== targetTeam!.id
-        );
-        if (placeholder) {
-          const updatedTeams = tournament.teams.map((t) => {
-            if (t.id === targetTeam!.id) {
-              return {
-                ...t,
-                schoolName: trimmedSchool,
-                teamNickname: nickname,
-                name: fullName,
-                association: teamData.association || 'Open Division',
-                logoUrl: teamData.logoUrl || '',
-                accentColor:
-                  teamData.accentColor || tournament.theme?.primary || '#0b2341',
-                isQualified: teamData.isQualified !== false,
-              };
-            }
-            if (t.id === placeholder.id) {
-              return {
-                ...t,
-                schoolName: targetTeam!.schoolName,
-                teamNickname: targetTeam!.teamNickname,
-                name: targetTeam!.name,
-                association: targetTeam!.association,
-                logoUrl: targetTeam!.logoUrl,
-                accentColor: targetTeam!.accentColor,
-                isQualified: targetTeam!.isQualified,
-              };
-            }
-            return t;
-          });
-          await saveTournament({ ...tournament, teams: updatedTeams });
-          return;
-        }
-      }
-
-      const updatedTeams = tournament.teams.map((t) => {
-        if (t.id === targetTeam!.id) {
-          return {
-            ...t,
-            schoolName: trimmedSchool,
-            teamNickname: nickname,
-            name: fullName,
-            association: teamData.association || 'Open Division',
-            logoUrl: teamData.logoUrl || '',
-            accentColor:
-              teamData.accentColor || tournament.theme?.primary || '#0b2341',
-            isQualified: teamData.isQualified !== false,
-          };
-        }
-        return t;
-      });
-      await saveTournament({ ...tournament, teams: updatedTeams });
-      return;
-    }
-
-    await addCustomTeam(teamData);
+    await saveTeamWithPlacement(teamId, {}, { seed: newSeed });
   };
 
   const addCustomTeam = async (teamData: {
     schoolName: string;
     teamNickname?: string;
     association?: string;
+    seed?: number;
     pool?: PoolId;
+    poolPosition?: number;
     logoUrl?: string;
     accentColor?: string;
     isQualified?: boolean;
@@ -5030,27 +5184,69 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (tournament.teams.length >= 64) {
       throw new Error('Maximum limit of 64 teams reached.');
     }
-    const nextSeed =
-      tournament.teams.reduce((max, t) => Math.max(max, t.seed), 0) + 1;
-    const poolLetters = Object.keys(standingsByPool);
-    const curMode = tournament.structureConfig?.formatMode || tournament.format;
-    const isDirectBracket = curMode === 'bracket_only' || curMode === 'double_elimination';
-    const chosenPool =
-      teamData.pool || (isDirectBracket ? 'DRAW' : poolLetters[0] || 'A');
-    const samePoolCount = tournament.teams.filter((t) => t.pool === chosenPool).length;
-    const poolSlot =
-      chosenPool === 'DRAW' || chosenPool === 'NONE'
-        ? `#${nextSeed}`
-        : `${chosenPool}${samePoolCount + 1}`;
+
+    const baseStruct = sanitizeStructureConfig(
+      tournament.structureConfig,
+      tournament.format,
+      tournament.teams
+    );
+    const curMode = baseStruct.formatMode || tournament.format;
+    const isDirectBracket =
+      curMode === 'bracket_only' || curMode === 'double_elimination';
+    const isPowerPool = curMode === 'power_pools_bracket';
+    const poolCount = Math.max(1, baseStruct.poolCount || 4);
+
+    const nextCount = tournament.teams.length + 1;
+    const desiredSeed =
+      teamData.seed !== undefined
+        ? Math.max(1, Math.min(nextCount, Math.round(teamData.seed)))
+        : nextCount;
+
+    // Shift existing seeds >= desiredSeed upward by 1 so seeds remain contiguous 1..nextCount
+    const shiftedTeams = tournament.teams.map((t) =>
+      t.seed >= desiredSeed ? { ...t, seed: t.seed + 1 } : { ...t }
+    );
+
+    const defaultSlot = isDirectBracket
+      ? { pool: 'DRAW', slot: `#${desiredSeed}` }
+      : getPoolAndSlotForSeed(desiredSeed, nextCount, poolCount, isPowerPool);
+
+    const chosenPool = isDirectBracket
+      ? 'DRAW'
+      : teamData.pool && teamData.pool !== 'DRAW' && teamData.pool !== 'NONE'
+      ? teamData.pool
+      : defaultSlot.pool || 'A';
+
+    const existingInPool = shiftedTeams.filter((t) => t.pool === chosenPool);
+    const chosenPos = isDirectBracket
+      ? desiredSeed
+      : teamData.poolPosition !== undefined
+      ? Math.max(1, Math.min(existingInPool.length + 1, Math.round(teamData.poolPosition)))
+      : existingInPool.length + 1;
+
+    if (!isDirectBracket && chosenPos <= existingInPool.length) {
+      shiftedTeams.forEach((t) => {
+        if (t.pool === chosenPool && getPoolSlotPosition(t) >= chosenPos) {
+          t.poolSlot = `${chosenPool}${getPoolSlotPosition(t) + 1}`;
+        }
+      });
+    }
+
+    const poolSlot = isDirectBracket
+      ? `#${desiredSeed}`
+      : `${chosenPool}${chosenPos}`;
+
     const trimmedSchool = teamData.schoolName.trim();
     const nickname = (teamData.teamNickname || '').trim();
     const fullName = nickname ? `${trimmedSchool} ${nickname}` : trimmedSchool;
-    const palette = TEAM_COLOR_PALETTES[(nextSeed - 1) % TEAM_COLOR_PALETTES.length];
-    const uniqueId = `T-${Date.now().toString(36).slice(-4)}-${nextSeed}`;
+    const palette = TEAM_COLOR_PALETTES[(desiredSeed - 1) % TEAM_COLOR_PALETTES.length];
+    const uniqueId = `T-${Date.now().toString(36).slice(-4)}-${desiredSeed}-${Math.floor(
+      Math.random() * 90 + 10
+    )}`;
 
     const newTeam: Team = {
       id: uniqueId,
-      seed: nextSeed,
+      seed: desiredSeed,
       pool: chosenPool,
       poolSlot,
       name: fullName,
@@ -5062,15 +5258,92 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       isQualified: teamData.isQualified !== false,
     };
 
-    const nextStruct = tournament.structureConfig
-      ? { ...tournament.structureConfig, teamCount: tournament.teams.length + 1 }
-      : undefined;
+    const normalizedTeams = normalizePoolSlotsByPool(
+      [...shiftedTeams, newTeam],
+      isDirectBracket
+    );
 
+    const nextStruct: TournamentStructureConfig = {
+      ...baseStruct,
+      teamCount: normalizedTeams.length,
+    };
+
+    const syncedSchedule = syncScheduleAfterRosterChange({
+      nextTeams: normalizedTeams,
+      nextStruct,
+      prevMatches: tournament.matches,
+      prevRepools: tournament.structureConfig?.repools,
+      affectedPools: isDirectBracket ? [] : [chosenPool],
+    });
+
+    const finalStruct: TournamentStructureConfig = {
+      ...nextStruct,
+      repools: syncedSchedule.repools,
+    };
+
+    lastAutoAdvanceSigRef.current = '';
     await saveTournament({
       ...tournament,
-      ...(nextStruct ? { structureConfig: nextStruct } : {}),
-      teams: [...tournament.teams, newTeam],
+      structureConfig: finalStruct,
+      teams: normalizedTeams,
+      matches: syncedSchedule.matches,
     });
+  };
+
+  const addTeam = async (teamData: {
+    schoolName: string;
+    teamNickname?: string;
+    association?: string;
+    seed?: number;
+    pool?: PoolId;
+    poolPosition?: number;
+    logoUrl?: string;
+    accentColor?: string;
+    isQualified?: boolean;
+  }) => {
+    const trimmedSchool = teamData.schoolName.trim();
+    const nickname = (teamData.teamNickname || '').trim();
+    const fullName = nickname ? `${trimmedSchool} ${nickname}` : trimmedSchool;
+    const targetSeed = teamData.seed;
+
+    // Adding beyond current team count expands seeds 1..N -> 1..N+1 and auto-schedules
+    if (targetSeed !== undefined && targetSeed > tournament.teams.length) {
+      await addCustomTeam(teamData);
+      return;
+    }
+
+    let targetTeam: Team | undefined;
+    if (targetSeed !== undefined) {
+      targetTeam = tournament.teams.find((t) => t.seed === targetSeed);
+    } else {
+      targetTeam = tournament.teams.find((t) => !t.isQualified || t.name.includes('TBD'));
+    }
+
+    // If an open placeholder slot was targeted (not yet confirmed), fill that slot and apply placement
+    if (targetTeam && (!targetTeam.isQualified || targetTeam.name.includes('TBD'))) {
+      await saveTeamWithPlacement(
+        targetTeam.id,
+        {
+          schoolName: trimmedSchool,
+          teamNickname: nickname,
+          name: fullName,
+          association: teamData.association || 'Open Division',
+          logoUrl: teamData.logoUrl || '',
+          accentColor:
+            teamData.accentColor || tournament.theme?.primary || '#0b2341',
+          isQualified: teamData.isQualified !== false,
+        },
+        {
+          seed: targetSeed ?? targetTeam.seed,
+          pool: teamData.pool,
+          poolPosition: teamData.poolPosition,
+        }
+      );
+      return;
+    }
+
+    // Otherwise expand roster & shift seeds cleanly (never silently overwrite an existing team)
+    await addCustomTeam(teamData);
   };
 
   const removeTeam = async (teamId: string) => {
@@ -5099,32 +5372,114 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (tournament.teams.length <= 2) {
       throw new Error('Tournament must have at least 2 team slots.');
     }
-    const remaining = tournament.teams
+
+    const baseStruct = sanitizeStructureConfig(
+      tournament.structureConfig,
+      tournament.format,
+      tournament.teams
+    );
+    const curMode = baseStruct.formatMode || tournament.format;
+    const isDirectBracket =
+      curMode === 'bracket_only' || curMode === 'double_elimination';
+
+    const remainingRaw = tournament.teams
       .filter((t) => t.id !== teamId)
       .sort((a, b) => a.seed - b.seed)
       .map((t, idx) => ({ ...t, seed: idx + 1 }));
 
-    const updatedMatches = tournament.matches.map((m) => ({
-      ...m,
-      team1Id: m.team1Id === teamId ? 'TBD' : m.team1Id,
-      team2Id: m.team2Id === teamId ? 'TBD' : m.team2Id,
-      winnerId: m.winnerId === teamId ? undefined : m.winnerId,
-      loserId: m.loserId === teamId ? undefined : m.loserId,
-    }));
+    const remainingNormalized = normalizePoolSlotsByPool(remainingRaw, isDirectBracket);
 
-    const nextStruct = tournament.structureConfig
-      ? { ...tournament.structureConfig, teamCount: remaining.length }
-      : undefined;
+    const nextStruct: TournamentStructureConfig = {
+      ...baseStruct,
+      teamCount: remainingNormalized.length,
+    };
 
+    const syncedSchedule = syncScheduleAfterRosterChange({
+      nextTeams: remainingNormalized,
+      nextStruct,
+      prevMatches: tournament.matches,
+      prevRepools: tournament.structureConfig?.repools,
+      removedTeamId: teamId,
+    });
+
+    const finalStructAfterDel: TournamentStructureConfig = {
+      ...nextStruct,
+      repools: syncedSchedule.repools,
+    };
+
+    lastAutoAdvanceSigRef.current = '';
     await saveTournament(
       {
         ...tournament,
-        ...(nextStruct ? { structureConfig: nextStruct } : {}),
-        teams: remaining,
-        matches: updatedMatches,
+        structureConfig: finalStructAfterDel,
+        teams: remainingNormalized,
+        matches: syncedSchedule.matches,
       },
       { allowLogoClearForTeamIds: [teamId] }
     );
+  };
+
+  const rebalancePoolsBySeed = async () => {
+    const baseStruct = sanitizeStructureConfig(
+      tournament.structureConfig,
+      tournament.format,
+      tournament.teams
+    );
+    const curMode = baseStruct.formatMode || tournament.format;
+    const isDirectBracket =
+      curMode === 'bracket_only' || curMode === 'double_elimination';
+    const isPowerPool = curMode === 'power_pools_bracket';
+    const poolCount = Math.max(1, baseStruct.poolCount || 4);
+
+    const sortedBySeed = [...tournament.teams]
+      .sort((a, b) => a.seed - b.seed)
+      .map((t, idx) => ({ ...t, seed: idx + 1 }));
+
+    const movedOutTeamPools: Array<{ teamId: string; fromPool: string }> = [];
+    const affectedPools = new Set<string>();
+
+    const rebalanced = sortedBySeed.map((t) => {
+      const slotInfo = isDirectBracket
+        ? { pool: 'DRAW', slot: `#${t.seed}` }
+        : getPoolAndSlotForSeed(t.seed, sortedBySeed.length, poolCount, isPowerPool);
+      if (!isDirectBracket && t.pool !== slotInfo.pool) {
+        affectedPools.add(t.pool);
+        affectedPools.add(slotInfo.pool);
+        movedOutTeamPools.push({ teamId: t.id, fromPool: t.pool });
+      }
+      return {
+        ...t,
+        pool: slotInfo.pool,
+        poolSlot: slotInfo.slot,
+      };
+    });
+
+    const nextStruct: TournamentStructureConfig = {
+      ...baseStruct,
+      teamCount: rebalanced.length,
+    };
+
+    const syncedSchedule = syncScheduleAfterRosterChange({
+      nextTeams: rebalanced,
+      nextStruct,
+      prevMatches: tournament.matches,
+      prevRepools: tournament.structureConfig?.repools,
+      affectedPools: Array.from(affectedPools),
+      movedOutTeamPools,
+    });
+
+    const finalStructRebal: TournamentStructureConfig = {
+      ...nextStruct,
+      repools: syncedSchedule.repools,
+    };
+
+    lastAutoAdvanceSigRef.current = '';
+    await saveTournament({
+      ...tournament,
+      structureConfig: finalStructRebal,
+      teams: rebalanced,
+      matches: syncedSchedule.matches,
+    });
   };
 
   const updateMatchScore = async (
@@ -5531,8 +5886,10 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         updateTeam,
         updateTeamSeed,
         saveTeamWithSeed,
+        saveTeamWithPlacement,
         addTeam,
         addCustomTeam,
+        rebalancePoolsBySeed,
         removeTeam,
         deleteTeamById,
         updateMatchScore,

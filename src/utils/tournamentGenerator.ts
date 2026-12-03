@@ -119,6 +119,21 @@ function buildRoundRobinPairings(teamSlots: string[]): Array<[string, string]> {
   return pairs;
 }
 
+export function getPoolSlotPosition(team: Pick<Team, 'poolSlot' | 'seed'>): number {
+  const match = (team.poolSlot || '').match(/\d+/);
+  return match ? parseInt(match[0], 10) : team.seed;
+}
+
+export function hasAnyScoredOrLiveMatch(matches: Match[]): boolean {
+  return matches.some(
+    (m) =>
+      m.status === 'in_progress' ||
+      m.status === 'final' ||
+      Boolean(m.winnerId) ||
+      (Array.isArray(m.sets) && m.sets.length > 0)
+  );
+}
+
 export function generateTeamsForConfig(
   config: TournamentStructureConfig,
   existingTeams?: Team[],
@@ -916,7 +931,15 @@ export function generateMatchesForConfig(
   }
 
   // 2. INITIAL POOL PLAY (for pool_only, round_robin_double, pool_then_bracket, power_pools_bracket, pool_placement, pool_repool_bracket)
-  const poolLetters = getPoolLetters(config.poolCount);
+  const basePoolLetters = getPoolLetters(config.poolCount);
+  const extraPools = Array.from(
+    new Set(
+      teams
+        .map((t) => t.pool)
+        .filter((p) => p && p !== 'DRAW' && p !== 'NONE' && !basePoolLetters.includes(p))
+    )
+  ).sort();
+  const poolLetters = [...basePoolLetters, ...extraPools];
   const allPoolMatchDrafts: Array<{ pool: string; t1: string; t2: string }> = [];
   const isDoubleRoundRobin = config.formatMode === 'round_robin_double';
 
@@ -926,7 +949,7 @@ export function generateMatchesForConfig(
   for (const p of poolLetters) {
     const pTeams = teams
       .filter((t) => t.pool === p)
-      .sort((a, b) => a.seed - b.seed)
+      .sort((a, b) => getPoolSlotPosition(a) - getPoolSlotPosition(b) || a.seed - b.seed)
       .map((t) => t.id);
     const leg1 = buildRoundRobinPairings(pTeams);
     const pairs = isDoubleRoundRobin
@@ -1292,3 +1315,174 @@ export function generateMatchesForConfig(
 
   return { matches, repools: [] };
 }
+
+/**
+ * Incrementally schedules any missing pool round-robin matches for affected pools
+ * without disturbing scored, live, or existing valid matches.
+ */
+export function appendPoolMatchesForTeams(params: {
+  affectedPools: string[];
+  teams: Team[];
+  existingMatches: Match[];
+  config: TournamentStructureConfig;
+  venues?: string[];
+  dayLabels?: DayConfig[];
+}): Match[] {
+  const {
+    affectedPools,
+    teams,
+    existingMatches,
+    config,
+    venues = DEFAULT_VENUES,
+    dayLabels = DEFAULT_DAY_LABELS,
+  } = params;
+
+  const isDirectBracket =
+    config.formatMode === 'bracket_only' || config.formatMode === 'double_elimination';
+  if (isDirectBracket || affectedPools.length === 0) {
+    return existingMatches;
+  }
+
+  const activeVenues = venues.length > 0 ? venues : DEFAULT_VENUES;
+  const startMin = parseTimeToMinutesSafe(config.defaultStartTime || '9:00 AM');
+  const slotMin = Math.max(30, config.slotMinutes || 75);
+  const isDoubleRoundRobin = config.formatMode === 'round_robin_double';
+  const getDayLabel = (d: number) =>
+    dayLabels.find((x) => x.day === d)?.label || `Day ${d}`;
+
+  // Track used court+day+time slots among all existing matches so we place new matches cleanly
+  const occupiedSlots = new Set<string>();
+  const existingPairCounts = new Map<string, number>();
+  let maxNumericMatchNum = 0;
+  let maxPoolDay = 1;
+  let maxPoolMinOnLastDay = startMin - slotMin;
+
+  for (const m of existingMatches) {
+    const numVal =
+      typeof m.matchNumber === 'number'
+        ? m.matchNumber
+        : parseInt(String(m.matchNumber || '').replace(/\D/g, '') || '0', 10);
+    if (!Number.isNaN(numVal) && numVal > maxNumericMatchNum) {
+      maxNumericMatchNum = numVal;
+    }
+
+    const mins = parseTimeToMinutesSafe(m.time);
+    occupiedSlots.add(`${m.day}|${mins}|${m.court}`);
+
+    if (m.stage === 'pool') {
+      if (m.day > maxPoolDay) {
+        maxPoolDay = m.day;
+        maxPoolMinOnLastDay = mins;
+      } else if (m.day === maxPoolDay && mins > maxPoolMinOnLastDay) {
+        maxPoolMinOnLastDay = mins;
+      }
+      if (m.pool && m.team1Id && m.team2Id && m.team1Id !== 'TBD' && m.team2Id !== 'TBD') {
+        const key = isDoubleRoundRobin
+          ? `${m.pool}|${m.team1Id}->${m.team2Id}`
+          : [m.team1Id, m.team2Id].sort().join('|') + `@${m.pool}`;
+        existingPairCounts.set(key, (existingPairCounts.get(key) || 0) + 1);
+      }
+    }
+  }
+
+  const draftsToAdd: Array<{ pool: string; t1: string; t2: string }> = [];
+  const uniquePools = Array.from(
+    new Set(affectedPools.filter((p) => p && p !== 'DRAW' && p !== 'NONE'))
+  );
+
+  for (const poolId of uniquePools) {
+    const pTeams = teams
+      .filter((t) => t.pool === poolId)
+      .sort((a, b) => getPoolSlotPosition(a) - getPoolSlotPosition(b) || a.seed - b.seed)
+      .map((t) => t.id);
+
+    const leg1 = buildRoundRobinPairings(pTeams);
+    const expectedPairs = isDoubleRoundRobin
+      ? [...leg1, ...leg1.map(([a, b]): [string, string] => [b, a])]
+      : leg1;
+
+    const seenInBatch = new Map<string, number>();
+    for (const [a, b] of expectedPairs) {
+      const key = isDoubleRoundRobin
+        ? `${poolId}|${a}->${b}`
+        : [a, b].sort().join('|') + `@${poolId}`;
+      const alreadyExisting = existingPairCounts.get(key) || 0;
+      const alreadyBatched = seenInBatch.get(key) || 0;
+      const neededIndex = alreadyBatched + 1;
+      seenInBatch.set(key, neededIndex);
+      if (neededIndex > alreadyExisting) {
+        draftsToAdd.push({ pool: poolId, t1: a, t2: b });
+      }
+    }
+  }
+
+  if (draftsToAdd.length === 0) {
+    return existingMatches;
+  }
+
+  const existingIds = new Set(existingMatches.map((m) => m.id));
+  const poolPlayDays = Math.max(1, config.poolPlayDays || 1);
+  let cursorDay = maxPoolDay;
+  let cursorMin = Math.max(startMin, maxPoolMinOnLastDay);
+  if (occupiedSlots.size === 0) {
+    cursorMin = startMin;
+  }
+
+  // First try any open court in the final pool wave, otherwise step forward in slotMin increments
+  const findNextFreeSlot = (): { day: number; minute: number; court: string } => {
+    for (let safety = 0; safety < 200; safety++) {
+      for (const court of activeVenues) {
+        const slotKey = `${cursorDay}|${cursorMin}|${court}`;
+        if (!occupiedSlots.has(slotKey)) {
+          occupiedSlots.add(slotKey);
+          return { day: cursorDay, minute: cursorMin, court };
+        }
+      }
+      cursorMin += slotMin;
+      if (cursorMin > 20 * 60) {
+        if (cursorDay < poolPlayDays) {
+          cursorDay++;
+          cursorMin = startMin;
+        } else {
+          // Keep expanding pool day softly or wrap onto next wave within allowed hours
+          cursorDay++;
+          cursorMin = startMin;
+        }
+      }
+    }
+    return { day: cursorDay, minute: cursorMin, court: activeVenues[0] || 'Court 1' };
+  };
+
+  let nextCounter = existingMatches.length + 1;
+  let nextNum = maxNumericMatchNum + 1;
+
+  const addedMatches: Match[] = draftsToAdd.map((draft) => {
+    const slot = findNextFreeSlot();
+    let id = `RR-${nextCounter}`;
+    while (existingIds.has(id)) {
+      nextCounter++;
+      id = `RR-${nextCounter}`;
+    }
+    existingIds.add(id);
+    const mNum = nextNum++;
+
+    return {
+      id,
+      stage: 'pool',
+      pool: draft.pool,
+      matchNumber: mNum,
+      day: slot.day,
+      dayLabel: getDayLabel(slot.day),
+      time: formatMinutesToTime(slot.minute),
+      court: slot.court,
+      team1Id: draft.t1,
+      team2Id: draft.t2,
+      status: 'scheduled',
+      bestOf: config.poolBestOf || 3,
+      sets: [],
+    };
+  });
+
+  return [...existingMatches, ...addedMatches];
+}
+

@@ -17,7 +17,8 @@ import {
   Loader2,
   Image as ImageIcon,
 } from 'lucide-react';
-import { getPoolAndSlotForSeed } from '../utils/tiebreakerEngine';
+import { getPoolAndSlotForSeed, getPoolLetters } from '../utils/tiebreakerEngine';
+import { getPoolSlotPosition } from '../utils/tournamentGenerator';
 
 interface AdminTeamModalProps {
   teamId: string | null;
@@ -152,7 +153,7 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
 }) => {
   const {
     teamsMap,
-    saveTeamWithSeed,
+    saveTeamWithPlacement,
     addTeam,
     addCustomTeam,
     removeTeam,
@@ -164,6 +165,9 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
   const team = teamId && !isNewTeam ? teamsMap.get(teamId) : null;
 
   const [seed, setSeed] = useState<number>(1);
+  const [pool, setPool] = useState<string>('A');
+  const [poolPosition, setPoolPosition] = useState<number>(1);
+  const [hasCustomPoolOverride, setHasCustomPoolOverride] = useState(false);
   const [schoolName, setSchoolName] = useState('');
   const [teamNickname, setTeamNickname] = useState('');
   const [association, setAssociation] = useState('Open Division');
@@ -200,11 +204,63 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
     curFormatMode === 'bracket_only' || curFormatMode === 'double_elimination';
   const isPowerPool = curFormatMode === 'power_pools_bracket';
 
+  const poolOptions = useMemo(() => {
+    if (isBracketOnly) return ['DRAW'];
+    const base = getPoolLetters(poolCount);
+    const extras = Array.from(
+      new Set(
+        tournament.teams
+          .map((t) => t.pool)
+          .filter((p) => p && p !== 'DRAW' && p !== 'NONE' && !base.includes(p))
+      )
+    );
+    return [...base, ...extras].sort();
+  }, [isBracketOnly, poolCount, tournament.teams]);
+
+  const computeDefaultPlacementForSeed = (targetSeed: number, forNewTeam: boolean) => {
+    if (isBracketOnly) {
+      return { pool: 'DRAW', pos: targetSeed };
+    }
+    const existingAtSeed = tournament.teams.find((t) => t.seed === targetSeed);
+    if (!forNewTeam && existingAtSeed) {
+      return {
+        pool: existingAtSeed.pool && existingAtSeed.pool !== 'DRAW' ? existingAtSeed.pool : 'A',
+        pos: getPoolSlotPosition(existingAtSeed),
+      };
+    }
+    if (forNewTeam && existingAtSeed && !existingAtSeed.isQualified) {
+      return {
+        pool: existingAtSeed.pool && existingAtSeed.pool !== 'DRAW' ? existingAtSeed.pool : 'A',
+        pos: getPoolSlotPosition(existingAtSeed),
+      };
+    }
+    const effectiveTotal = forNewTeam
+      ? Math.max(targetSeed, totalSeedCount + 1)
+      : Math.max(targetSeed, totalSeedCount);
+    const derived = getPoolAndSlotForSeed(targetSeed, effectiveTotal, poolCount, isPowerPool);
+    const targetPool = derived.pool || poolOptions[0] || 'A';
+    const currentInPool = tournament.teams.filter((t) => t.pool === targetPool).length;
+    return {
+      pool: targetPool,
+      pos: forNewTeam ? currentInPool + 1 : Math.min(currentInPool || 1, parseInt(derived.slot.replace(/\D/g, '') || '1', 10)),
+    };
+  };
+
   useEffect(() => {
     if (teamId && !isNewTeam) {
       const currentTeam = teamsMap.get(teamId);
       if (currentTeam) {
         setSeed(currentTeam.seed);
+        setPool(
+          isBracketOnly
+            ? 'DRAW'
+            : currentTeam.pool && currentTeam.pool !== 'DRAW' && currentTeam.pool !== 'NONE'
+            ? currentTeam.pool
+            : 'A'
+        );
+        setPoolPosition(
+          isBracketOnly ? currentTeam.seed : getPoolSlotPosition(currentTeam)
+        );
         setSchoolName(currentTeam.schoolName || currentTeam.name || '');
         setTeamNickname(currentTeam.teamNickname || '');
         setAssociation(currentTeam.association || 'Open Division');
@@ -214,7 +270,24 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
       }
     } else if (isNewTeam) {
       const unassigned = tournament.teams.find((t) => !t.isQualified);
-      setSeed(unassigned ? unassigned.seed : totalSeedCount + 1);
+      const initialSeed = unassigned ? unassigned.seed : totalSeedCount + 1;
+      setSeed(initialSeed);
+      if (unassigned) {
+        setPool(
+          isBracketOnly
+            ? 'DRAW'
+            : unassigned.pool && unassigned.pool !== 'DRAW' && unassigned.pool !== 'NONE'
+            ? unassigned.pool
+            : 'A'
+        );
+        setPoolPosition(
+          isBracketOnly ? unassigned.seed : getPoolSlotPosition(unassigned)
+        );
+      } else {
+        const def = computeDefaultPlacementForSeed(initialSeed, true);
+        setPool(def.pool);
+        setPoolPosition(def.pos);
+      }
       setSchoolName('');
       setTeamNickname('');
       setAssociation('Open Division');
@@ -222,6 +295,7 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
       setAccentColor(tournament.theme?.primary || '#0b2341');
       setIsQualified(true);
     }
+    setHasCustomPoolOverride(false);
     setHasTouchedQualified(false);
     setDidTouchLogo(false);
     setIsProcessingLogo(false);
@@ -238,21 +312,74 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
     { length: isNewTeam ? totalSeedCount + 1 : totalSeedCount },
     (_, i) => i + 1
   );
-  const currentSlotInfo = isBracketOnly
-    ? { pool: 'DRAW', slot: `#${seed}` }
-    : getPoolAndSlotForSeed(seed, Math.max(seed, totalSeedCount), poolCount, isPowerPool);
 
-  const swappedTeam =
-    team && seed !== team.seed
+  const previewSlotLabel = isBracketOnly ? `#${poolPosition}` : `${pool}${poolPosition}`;
+
+  const handleSeedSelect = (nextSeed: number) => {
+    setSeed(nextSeed);
+    if (!hasCustomPoolOverride) {
+      const nextPlacement = computeDefaultPlacementForSeed(nextSeed, isNewTeam);
+      setPool(nextPlacement.pool);
+      setPoolPosition(nextPlacement.pos);
+    }
+  };
+
+  const handlePoolSelect = (nextPool: string) => {
+    setHasCustomPoolOverride(true);
+    setPool(nextPool);
+    const destTeams = tournament.teams.filter(
+      (t) => t.pool === nextPool && t.id !== team?.id
+    );
+    const sameOriginalPool =
+      !isNewTeam && team && team.pool === nextPool;
+    if (sameOriginalPool) {
+      setPoolPosition(getPoolSlotPosition(team));
+    } else if (isNewTeam) {
+      setPoolPosition(destTeams.length + 1);
+    } else {
+      setPoolPosition(
+        destTeams.length > 0 ? Math.min(poolPosition, destTeams.length) : 1
+      );
+    }
+  };
+
+  const handlePoolPositionSelect = (nextPos: number) => {
+    setHasCustomPoolOverride(true);
+    setPoolPosition(nextPos);
+  };
+
+  const isEditingSamePool =
+    !isNewTeam && !isBracketOnly && Boolean(team && team.pool === pool);
+  const poolTeammatesSorted = isBracketOnly
+    ? []
+    : tournament.teams
+        .filter((t) => t.pool === pool && t.id !== team?.id)
+        .sort((a, b) => getPoolSlotPosition(a) - getPoolSlotPosition(b) || a.seed - b.seed);
+
+  const maxPoolPositions = isEditingSamePool
+    ? poolTeammatesSorted.length + 1
+    : poolTeammatesSorted.length + 1;
+
+  const currentOrigPos = team ? getPoolSlotPosition(team) : 1;
+  const seedChanged = Boolean(team && seed !== team.seed);
+  const poolChanged = Boolean(!isBracketOnly && team && pool !== team.pool);
+  const posChanged = Boolean(!isBracketOnly && team && poolPosition !== currentOrigPos);
+
+  const swappedSeedTeam =
+    team && seedChanged
       ? tournament.teams.find((t) => t.seed === seed && t.id !== team.id)
       : null;
+
+  const slotHolderTeam = !isBracketOnly
+    ? poolTeammatesSorted.find((t) => getPoolSlotPosition(t) === poolPosition)
+    : undefined;
 
   const occupiedNewTarget = isNewTeam
     ? tournament.teams.find((t) => t.seed === seed && t.isQualified)
     : null;
-  const hasOpenPlaceholder = isNewTeam
-    ? tournament.teams.some((t) => !t.isQualified && t.seed !== seed)
-    : false;
+  const openPlaceholderAtSeed = isNewTeam
+    ? tournament.teams.find((t) => t.seed === seed && !t.isQualified)
+    : null;
 
   const handleSchoolNameChange = (value: string) => {
     setSchoolName(value);
@@ -316,34 +443,41 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
     setIsSaving(true);
     try {
       if (isNewTeam) {
-        if (seed > totalSeedCount) {
+        if (seed > totalSeedCount || occupiedNewTarget) {
           await addCustomTeam({
             schoolName: trimmedSchool,
             teamNickname: teamNickname.trim(),
             association: trimmedAssociation,
+            seed,
+            ...(isBracketOnly ? {} : { pool, poolPosition }),
             logoUrl: normalizedLogo,
             accentColor,
             isQualified,
           });
-          onSaved?.(`Added ${trimmedSchool} as new Seed #${seed}.`);
+          onSaved?.(
+            `Added ${trimmedSchool} as Seed #${seed} (${
+              isBracketOnly ? `#${seed}` : `${pool}${poolPosition}`
+            }) and updated schedule.`
+          );
         } else {
           await addTeam({
             schoolName: trimmedSchool,
             teamNickname: teamNickname.trim(),
             association: trimmedAssociation,
             seed,
+            ...(isBracketOnly ? {} : { pool, poolPosition }),
             logoUrl: normalizedLogo,
             accentColor,
             isQualified,
           });
           onSaved?.(
-            `Added ${trimmedSchool} at Seed #${seed} (${
+            `Added ${trimmedSchool} at Seed #${seed} (${previewSlotLabel}, ${
               isQualified ? 'Confirmed' : 'Pending TBD'
             }).`
           );
         }
       } else if (team) {
-        await saveTeamWithSeed(
+        await saveTeamWithPlacement(
           team.id,
           {
             schoolName: trimmedSchool,
@@ -354,10 +488,15 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
             accentColor,
             isQualified,
           },
-          seed
+          {
+            seed,
+            ...(isBracketOnly ? {} : { pool, poolPosition }),
+          }
         );
         onSaved?.(
-          `Saved ${trimmedSchool} at Seed #${seed} (${isQualified ? 'Confirmed' : 'Pending TBD'}).`
+          `Saved ${trimmedSchool} at Seed #${seed} (${previewSlotLabel}, ${
+            isQualified ? 'Confirmed' : 'Pending TBD'
+          }).`
         );
       }
 
@@ -390,7 +529,10 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
     setIsSaving(true);
     try {
       await deleteTeamById(team.id);
-      onSaved?.(`Removed ${team.schoolName || team.name} from tournament roster.`);
+      const nextCount = Math.max(2, tournament.teams.length - 1);
+      onSaved?.(
+        `Removed ${team.schoolName || team.name} (seeds adjusted to 1–${nextCount} and schedule updated).`
+      );
       onClose();
     } catch (err) {
       setSaveError(extractSaveErrorMessage(err));
@@ -410,14 +552,14 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-bold uppercase tracking-wider bg-white/15 text-t-accent border border-t-accent/40 px-2 py-0.5 rounded">
-                Seed #{seed} • {currentSlotInfo.slot}
+                Seed #{seed} • {previewSlotLabel}
               </span>
               {!isBracketOnly && (
-                <span className="text-xs opacity-85">Pool {currentSlotInfo.pool}</span>
+                <span className="text-xs opacity-85">Pool {pool}</span>
               )}
             </div>
             <h3 className="text-lg font-extrabold mt-1">
-              {isNewTeam ? 'Add Tournament Team' : 'Edit Team & Seeding'}
+              {isNewTeam ? 'Add Tournament Team' : 'Edit Team & Placement'}
             </h3>
           </div>
           <button
@@ -466,72 +608,188 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
                 <span>{association || 'Division'}</span>
                 <span>•</span>
                 <span>
-                  Seed #{seed} ({currentSlotInfo.slot})
+                  Seed #{seed} ({previewSlotLabel})
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Seed Selector */}
-          <div className="bg-t-accent-soft border border-t-accent/40 p-3.5 rounded-xl space-y-2">
-            <div className="flex items-center justify-between">
+          {/* Seed, Pool & Pool Position Controls */}
+          <div className="bg-t-accent-soft border border-t-accent/40 p-3.5 rounded-xl space-y-3">
+            <div className="flex items-center justify-between gap-2">
               <label className="text-xs font-bold text-t-primary flex items-center gap-1.5">
                 <Award className="w-4 h-4 text-sky-600" />
-                <span>Tournament Seed #</span>
+                <span>Seeding &amp; Pool Placement</span>
               </label>
-              <span className="text-[11px] font-bold text-t-primary bg-white border border-t-accent/40 px-2 py-0.5 rounded">
+              <span className="text-[11px] font-bold text-t-primary bg-white border border-t-accent/40 px-2 py-0.5 rounded tabular-nums">
                 {isBracketOnly
                   ? `Bracket #${seed}`
-                  : `Pool ${currentSlotInfo.pool} • Slot ${currentSlotInfo.slot}`}
+                  : `Seed #${seed} • Pool ${pool} • Pos #${poolPosition} (${previewSlotLabel})`}
               </span>
             </div>
 
-            <select
-              value={seed}
-              onChange={(e) => setSeed(Number(e.target.value))}
-              className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
-            >
-              {availableSeeds.map((s) => {
-                if (isNewTeam && s > totalSeedCount) {
-                  return (
-                    <option key={s} value={s}>
-                      Seed #{s} — + Append New Team Slot
-                    </option>
-                  );
-                }
-                const other = tournament.teams.find((t) => t.seed === s && t.id !== team?.id);
-                const otherLabel = other
-                  ? other.isQualified
-                    ? other.schoolName
-                    : other.schoolName && !isPlaceholderTeamName(other.schoolName)
-                    ? `${other.schoolName} (Pending)`
-                    : `Open Slot ${s}`
-                  : '';
-                return (
-                  <option key={s} value={s}>
-                    Seed #{s} {otherLabel ? `— ${otherLabel}` : ''}
-                  </option>
-                );
-              })}
-            </select>
+            <div className={`grid gap-2.5 ${isBracketOnly ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-3'}`}>
+              {/* Tournament Seed */}
+              <div>
+                <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                  Tournament Seed #
+                </label>
+                <select
+                  value={seed}
+                  onChange={(e) => handleSeedSelect(Number(e.target.value))}
+                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                >
+                  {availableSeeds.map((s) => {
+                    if (isNewTeam && s > totalSeedCount) {
+                      return (
+                        <option key={s} value={s}>
+                          #{s} — + New Team Slot
+                        </option>
+                      );
+                    }
+                    const other = tournament.teams.find((t) => t.seed === s && t.id !== team?.id);
+                    const otherLabel = other
+                      ? other.isQualified
+                        ? other.schoolName
+                        : other.schoolName && !isPlaceholderTeamName(other.schoolName)
+                        ? `${other.schoolName} (Pending)`
+                        : `Open Slot ${s}`
+                      : '';
+                    return (
+                      <option key={s} value={s}>
+                        Seed #{s} {otherLabel ? `— ${otherLabel}` : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
 
-            {swappedTeam && (
-              <div className="flex items-start gap-1.5 text-[11px] text-sky-900 bg-white/70 p-2 rounded-lg border border-sky-200">
+              {/* Pool Selector */}
+              {!isBracketOnly && (
+                <div>
+                  <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                    Pool
+                  </label>
+                  <select
+                    value={pool}
+                    onChange={(e) => handlePoolSelect(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  >
+                    {poolOptions.map((p) => {
+                      const cnt = tournament.teams.filter((t) => t.pool === p).length;
+                      return (
+                        <option key={p} value={p}>
+                          Pool {p} ({cnt} {cnt === 1 ? 'team' : 'teams'})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              )}
+
+              {/* Pool Position Selector */}
+              {!isBracketOnly && (
+                <div>
+                  <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                    Pool Position
+                  </label>
+                  <select
+                    value={poolPosition}
+                    onChange={(e) => handlePoolPositionSelect(Number(e.target.value))}
+                    className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  >
+                    {Array.from({ length: maxPoolPositions }, (_, idx) => idx + 1).map((pos) => {
+                      const isCurrentTeamPos = isEditingSamePool && pos === currentOrigPos;
+                      const occupant = isCurrentTeamPos
+                        ? team
+                        : poolTeammatesSorted.find((t) => getPoolSlotPosition(t) === pos);
+
+                      let posDesc = 'End of Pool';
+                      if (isCurrentTeamPos) {
+                        posDesc = 'Current Slot';
+                      } else if (occupant) {
+                        if (isNewTeam && !occupant.isQualified) {
+                          posDesc = 'Fill Open Slot';
+                        } else if (isNewTeam) {
+                          posDesc = `Insert before ${occupant.schoolName || occupant.name}`;
+                        } else {
+                          posDesc = `Swap with ${occupant.schoolName || occupant.name}`;
+                        }
+                      }
+
+                      return (
+                        <option key={pos} value={pos}>
+                          {pool}
+                          {pos} (#{pos}) — {posDesc}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {/* Placement & Auto-Schedule Explanation Notices */}
+            {!isNewTeam && swappedSeedTeam && !poolChanged && !posChanged && (
+              <div className="flex items-start gap-1.5 text-[11px] text-sky-900 bg-white/80 p-2 rounded-lg border border-sky-200">
                 <AlertCircle className="w-3.5 h-3.5 text-sky-700 shrink-0 mt-0.5" />
                 <span>
-                  Swaps draw positions with <strong>{swappedTeam.schoolName || swappedTeam.name}</strong> (moves to Seed #{team?.seed}).
+                  Swaps draw positions &amp; schedule with{' '}
+                  <strong>{swappedSeedTeam.schoolName || swappedSeedTeam.name}</strong> (moves to Seed #{team?.seed}).
                 </span>
               </div>
             )}
 
-            {occupiedNewTarget && (
-              <div className="flex items-start gap-1.5 text-[11px] text-amber-900 bg-amber-50 p-2 rounded-lg border border-amber-200">
-                <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+            {!isNewTeam && (poolChanged || posChanged) && (
+              <div className="flex items-start gap-1.5 text-[11px] text-sky-900 bg-white/80 p-2 rounded-lg border border-sky-200">
+                <AlertCircle className="w-3.5 h-3.5 text-sky-700 shrink-0 mt-0.5" />
                 <span>
-                  Seed #{seed} holds <strong>{occupiedNewTarget.schoolName}</strong>.{' '}
-                  {hasOpenPlaceholder
-                    ? 'Saving moves them to an open TBD slot.'
-                    : 'Choose "+ Append New Team Slot" above to add without replacing.'}
+                  {slotHolderTeam ? (
+                    <>
+                      Moves to <strong>Pool {pool} ({previewSlotLabel})</strong> and swaps pool slot with{' '}
+                      <strong>{slotHolderTeam.schoolName || slotHolderTeam.name}</strong>.
+                    </>
+                  ) : (
+                    <>
+                      Moves to end of <strong>Pool {pool} ({previewSlotLabel})</strong> and compacts Pool {team?.pool} slots.
+                    </>
+                  )}{' '}
+                  {swappedSeedTeam ? `Also trades Seed #${seed} with ${swappedSeedTeam.schoolName}. ` : ''}
+                  Match schedule will update automatically.
+                </span>
+              </div>
+            )}
+
+            {isNewTeam && seed > totalSeedCount && (
+              <div className="flex items-start gap-1.5 text-[11px] text-emerald-900 bg-white/85 p-2 rounded-lg border border-emerald-200">
+                <AlertCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                <span>
+                  Expands tournament to <strong>{totalSeedCount + 1} seeds</strong> and auto-schedules{' '}
+                  {isBracketOnly
+                    ? `Bracket Seed #${seed}`
+                    : `Pool ${pool} (${previewSlotLabel})`}
+                  .
+                </span>
+              </div>
+            )}
+
+            {isNewTeam && occupiedNewTarget && (
+              <div className="flex items-start gap-1.5 text-[11px] text-sky-900 bg-white/85 p-2 rounded-lg border border-sky-200">
+                <AlertCircle className="w-3.5 h-3.5 text-sky-700 shrink-0 mt-0.5" />
+                <span>
+                  Inserts at <strong>Seed #{seed}</strong> (shifts{' '}
+                  <strong>{occupiedNewTarget.schoolName}</strong> and lower seeds down to #{totalSeedCount + 1}) and auto-schedules in{' '}
+                  {isBracketOnly ? `Bracket #${seed}` : `Pool ${pool} (${previewSlotLabel})`}.
+                </span>
+              </div>
+            )}
+
+            {isNewTeam && openPlaceholderAtSeed && (
+              <div className="flex items-start gap-1.5 text-[11px] text-emerald-900 bg-white/85 p-2 rounded-lg border border-emerald-200">
+                <AlertCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                <span>
+                  Fills open slot <strong>Seed #{seed}</strong> in{' '}
+                  {isBracketOnly ? `#${seed}` : `Pool ${pool} (${previewSlotLabel})`}.
                 </span>
               </div>
             )}
