@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ScoreBoxMark } from './ScoreBoxBrand';
 import {
   CreateStudioDraft,
   CreateTournamentInput,
@@ -49,7 +50,6 @@ import {
   Eye,
   KeyRound,
   Link2,
-  Lock,
   LogIn,
   LogOut,
   MapPin,
@@ -179,6 +179,8 @@ export const DesignPage: React.FC = () => {
     goHome,
     designSectionTarget,
     clearDesignSectionTarget,
+    designPlanTarget,
+    clearDesignPlanTarget,
     authReady,
     userEmail,
     userDisplayName,
@@ -203,6 +205,7 @@ export const DesignPage: React.FC = () => {
   const mySectionRef = useRef<HTMLElement | null>(null);
   const billingSectionRef = useRef<HTMLDivElement | null>(null);
   const hasEditedDefaultsRef = useRef<boolean>(Boolean(createStudioDraft));
+  const explicitPlanSelectedRef = useRef<boolean>(false);
 
   // My Tournaments filter & search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -211,6 +214,7 @@ export const DesignPage: React.FC = () => {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [dashboardError, setDashboardError] = useState<string | null>(null);
+  const [brokenLogoIds, setBrokenLogoIds] = useState<Record<string, boolean>>({});
 
   // Organizer Unlock (Individual Pass, Licensing Code + Fee) & League Billing UI state
   const [showBillingPanel, setShowBillingPanel] = useState<boolean>(false);
@@ -225,8 +229,11 @@ export const DesignPage: React.FC = () => {
   const [reqType, setReqType] = useState<BillingRequestType>('individual_tournament');
   const [reqLeagueName, setReqLeagueName] = useState<string>('');
   const [reqCreditsPack, setReqCreditsPack] = useState<number>(10);
-  const [reqPayMethod, setReqPayMethod] = useState<BillingRequestPaymentMethod>('etransfer');
+  const [reqPayMethod, setReqPayMethod] = useState<BillingRequestPaymentMethod>(() =>
+    stripeEnabled ? 'stripe' : 'etransfer'
+  );
   const [reqNote, setReqNote] = useState<string>('');
+  const [copiedPayField, setCopiedPayField] = useState<'email' | 'memo' | null>(null);
   const [isSubmittingBilling, setIsSubmittingBilling] = useState<boolean>(false);
   const [billingNotice, setBillingNotice] = useState<{ text: string; error?: boolean } | null>(null);
 
@@ -359,20 +366,51 @@ export const DesignPage: React.FC = () => {
   }, [designSectionTarget, clearDesignSectionTarget]);
 
   useEffect(() => {
+    if (!designPlanTarget) return;
+    explicitPlanSelectedRef.current = true;
+    setShowBillingPanel(true);
+    setBillingNotice(null);
+    if (designPlanTarget === 'individual_tournament') {
+      setReqType('individual_tournament');
+    } else if (designPlanTarget === 'organizer_unlock') {
+      setReqType('organizer_unlock');
+    } else if (designPlanTarget === 'new_league_solo') {
+      setReqType('new_league');
+      setNewLeagueIncludesAllAccess(false);
+    } else if (designPlanTarget === 'new_league_all_access') {
+      setReqType('new_league');
+      setNewLeagueIncludesAllAccess(true);
+      setNewLeagueCredits(0);
+    }
+    window.setTimeout(() => {
+      billingSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+    clearDesignPlanTarget();
+  }, [designPlanTarget, clearDesignPlanTarget]);
+
+  useEffect(() => {
+    if (stripeEnabled && reqPayMethod === 'etransfer' && !reqNote) {
+      setReqPayMethod('stripe');
+    }
+  }, [stripeEnabled]);
+
+  useEffect(() => {
     if (myLeague) {
       setReqLeagueName(myLeague.name);
-      setReqType(
-        !canCreateTournament
-          ? 'organizer_unlock'
-          : myLeague.licenseStatus !== 'active'
-          ? 'annual_renewal'
-          : myLeague.billingModel === 'invoice' && myLeague.unbilledFeesCents > 0
-          ? 'invoice_payment'
-          : myLeague.includesAllTournaments
-          ? 'annual_renewal'
-          : 'credit_pack'
-      );
-    } else {
+      if (!explicitPlanSelectedRef.current) {
+        setReqType(
+          !canCreateTournament
+            ? 'organizer_unlock'
+            : myLeague.licenseStatus !== 'active'
+            ? 'annual_renewal'
+            : myLeague.billingModel === 'invoice' && myLeague.unbilledFeesCents > 0
+            ? 'invoice_payment'
+            : myLeague.includesAllTournaments
+            ? 'annual_renewal'
+            : 'credit_pack'
+        );
+      }
+    } else if (!explicitPlanSelectedRef.current) {
       setReqType((prev) =>
         prev === 'organizer_unlock' || prev === 'new_league' || prev === 'individual_tournament'
           ? prev
@@ -730,6 +768,14 @@ export const DesignPage: React.FC = () => {
     }
   };
 
+  const handleCopyPayDetail = async (field: 'email' | 'memo', text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {}
+    setCopiedPayField(field);
+    window.setTimeout(() => setCopiedPayField((prev) => (prev === field ? null : prev)), 2200);
+  };
+
   const handleSignIn = async () => {
     setIsSigningIn(true);
     await loginWithGoogle();
@@ -914,11 +960,7 @@ export const DesignPage: React.FC = () => {
             onClick={goHome}
             className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 rounded-md"
           >
-            <img
-              src="/assets/aistudio/image_af891be9.png"
-              alt="ScoreBox logo"
-              className="h-8 sm:h-9 w-auto object-contain shrink-0"
-            />
+            <ScoreBoxMark variant="light" className="h-6 sm:h-7 w-auto shrink-0" />
             <span className="font-display text-lg font-extrabold tracking-tight text-[#0b2341]">
               {siteDefaults.hubTitle || 'ScoreBox'}
             </span>
@@ -1645,33 +1687,46 @@ export const DesignPage: React.FC = () => {
                         <span>Preview Tournament (Setup Only)</span>
                       </button>
 
-                      <button
-                        type="submit"
-                        disabled={isCreating || (isAuthenticated && !canCreateTournament)}
-                        className="w-full py-3 px-4 rounded-xl font-bold text-sm transition-opacity hover:opacity-95 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-                        style={{ backgroundColor: theme.primary, color: previewPrimaryFg }}
-                      >
-                        {isCreating ? (
-                          <span>Creating Tournament...</span>
-                        ) : isAuthenticated ? (
-                          !canCreateTournament ? (
-                            <>
-                              <Lock className="w-4 h-4" />
-                              <span>Creator Access Restricted</span>
-                            </>
-                          ) : (
+                      {isAuthenticated && !canCreateTournament ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowBillingPanel(true);
+                            window.setTimeout(() => {
+                              billingSectionRef.current?.scrollIntoView({
+                                behavior: 'smooth',
+                                block: 'start',
+                              });
+                            }, 50);
+                          }}
+                          className="w-full py-3 px-4 rounded-xl font-bold text-sm transition-opacity hover:opacity-95 flex items-center justify-center gap-2"
+                          style={{ backgroundColor: theme.primary, color: previewPrimaryFg }}
+                        >
+                          <KeyRound className="w-4 h-4" />
+                          <span>Unlock Pass to Launch</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="submit"
+                          disabled={isCreating}
+                          className="w-full py-3 px-4 rounded-xl font-bold text-sm transition-opacity hover:opacity-95 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                          style={{ backgroundColor: theme.primary, color: previewPrimaryFg }}
+                        >
+                          {isCreating ? (
+                            <span>Creating Tournament...</span>
+                          ) : isAuthenticated ? (
                             <>
                               <span>Launch Tournament</span>
                               <ArrowRight className="w-4 h-4" />
                             </>
-                          )
-                        ) : (
-                          <>
-                            <LogIn className="w-4 h-4" />
-                            <span>Sign in with Google &amp; Launch</span>
-                          </>
-                        )}
-                      </button>
+                          ) : (
+                            <>
+                              <LogIn className="w-4 h-4" />
+                              <span>Sign in with Google &amp; Launch</span>
+                            </>
+                          )}
+                        </button>
+                      )}
                     </div>
 
                     <p className="text-[11px] text-slate-500 text-center leading-relaxed">
@@ -1710,14 +1765,855 @@ export const DesignPage: React.FC = () => {
             )}
           </div>
 
+          {/* Express Pass, Licensing & Payment Card (Available before & after Sign-In for non-admins) */}
+          {!isSuperAdmin && (
+            <div
+              ref={billingSectionRef}
+              className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5 mb-8"
+            >
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canCreateTournament && isAuthenticated ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    ) : (
+                      <KeyRound className="w-4 h-4 text-[#0b2341]" />
+                    )}
+                    <span className="font-display text-base font-bold text-[#0b2341]">
+                      {isAuthenticated && canCreateTournament
+                        ? myLeague
+                          ? `${myLeague.name} (${myLeague.shortCode}) — Active`
+                          : 'Tournament Creation Unlocked'
+                        : 'Organizer Pass & Payment'}
+                    </span>
+                    {isAuthenticated ? (
+                      canCreateTournament ? (
+                        myCreatorRecord?.unlimitedAccess ? (
+                          <span className="text-xs font-semibold text-emerald-700">
+                            · Unlimited Access
+                          </span>
+                        ) : (myCreatorRecord?.tournamentCredits ?? 0) >= 1 ? (
+                          <span className="text-xs font-semibold text-emerald-700 tabular-nums">
+                            · {myCreatorRecord?.tournamentCredits} Tournament Credit
+                            {myCreatorRecord?.tournamentCredits === 1 ? '' : 's'} Left
+                          </span>
+                        ) : myLeague ? (
+                          <span className="text-xs font-semibold text-sky-700">
+                            · {myLeague.includesAllTournaments ? 'All-Tournaments Access' : 'Solo License'}
+                          </span>
+                        ) : (
+                          <span className="text-xs font-semibold text-emerald-700">· Active</span>
+                        )
+                      ) : pendingUnlockRequest ? (
+                        <span className="text-xs font-semibold text-amber-800">
+                          · Confirmation Pending
+                        </span>
+                      ) : (
+                        <span className="text-xs font-semibold text-slate-500">· Ready to Unlock</span>
+                      )
+                    ) : (
+                      <span className="text-xs text-slate-500">· Pick a plan below to pay &amp; unlock</span>
+                    )}
+                  </div>
+
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {isAuthenticated && !canCreateTournament && licenseBlockReason
+                      ? licenseBlockReason
+                      : myLeague
+                      ? `License active until ${myLeague.licenseExpiresAt} · ${
+                          myLeague.includesAllTournaments
+                            ? 'All league tournaments included ($0 / event)'
+                            : `Solo License (${formatCurrencyCents(
+                                myLeague.perTournamentFeeCents,
+                                billingConfig.currency
+                              )} / event)`
+                        } · Cloud hosting included.`
+                      : 'Choose an Individual Pass (no organization required), enter a League Licensing Code, or register an Organization License. Cloud & Firebase hosting are included.'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowBillingPanel((v) => !v)}
+                  className="px-4 py-2 rounded-xl bg-[#0b2341] hover:bg-[#07172b] text-white text-xs font-bold flex items-center gap-1.5 self-start lg:self-auto shrink-0 transition-colors"
+                >
+                  <CreditCard className="w-3.5 h-3.5 text-sky-400" />
+                  <span>
+                    {showBillingPanel
+                      ? 'Hide Payment Options'
+                      : isAuthenticated && canCreateTournament
+                      ? 'Buy Extra Pass / Credits'
+                      : 'Choose Plan & Pay'}
+                  </span>
+                  {showBillingPanel ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+
+              {pendingUnlockRequest && isAuthenticated && !canCreateTournament && (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <strong>
+                      {pendingUnlockRequest.requestType === 'individual_tournament'
+                        ? 'Individual Tournament Pass Request Pending'
+                        : pendingUnlockRequest.requestType === 'new_league'
+                        ? 'Organization License Request Pending'
+                        : 'Unlock Request Pending Confirmation'}
+                      {pendingUnlockRequest.licenseCode ? ` (Code: ${pendingUnlockRequest.licenseCode})` : ''}
+                    </strong>{' '}
+                    — {formatCurrencyCents(pendingUnlockRequest.amountCents, pendingUnlockRequest.currency)} via{' '}
+                    {pendingUnlockRequest.paymentMethod.replace(/_/g, ' ')}. Access unlocks automatically once confirmed.
+                  </div>
+                  <span className="text-[11px] font-mono tabular-nums text-amber-800 shrink-0">
+                    {pendingUnlockRequest.createdAt.slice(0, 10)}
+                  </span>
+                </div>
+              )}
+
+              {billingNotice && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-medium border ${
+                    billingNotice.error
+                      ? 'bg-rose-50 text-rose-800 border-rose-200'
+                      : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  }`}
+                >
+                  {billingNotice.text}
+                </div>
+              )}
+
+              {showBillingPanel && (
+                <div className="pt-4 border-t border-slate-200 grid grid-cols-1 lg:grid-cols-12 gap-6 text-xs">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!isAuthenticated) {
+                        void handleSignIn();
+                        return;
+                      }
+                      if (reqPayMethod === 'stripe' && stripeEnabled && calculatedRequestAmountCents >= 100) {
+                        void handleStripeCheckoutClick();
+                        return;
+                      }
+                      void handleSubmitBillingRequest(e);
+                    }}
+                    className="lg:col-span-7 bg-slate-50 border border-slate-200 rounded-xl p-4 sm:p-5 space-y-5"
+                  >
+                    {/* Step 1: Select Plan Type */}
+                    <div className="space-y-2">
+                      <div className="font-display text-sm font-bold text-[#0b2341]">
+                        Step 1 · Select Your Pass or License
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        {!myLeague && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              explicitPlanSelectedRef.current = true;
+                              setReqType('individual_tournament');
+                              setBillingNotice(null);
+                            }}
+                            className={`p-3 rounded-xl border text-left transition-colors ${
+                              reqType === 'individual_tournament'
+                                ? 'border-[#0b2341] bg-white ring-2 ring-[#0b2341]/15'
+                                : 'border-slate-200 bg-white/70 hover:border-slate-300'
+                            }`}
+                          >
+                            <div className="font-bold text-[#0b2341]">Individual Pass</div>
+                            <div className="font-mono tabular-nums font-extrabold text-sm text-sky-700 mt-0.5">
+                              {formatCurrencyCents(individualFeePerEventCents, billingConfig.currency)}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              Per event · No org needed
+                            </div>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            explicitPlanSelectedRef.current = true;
+                            setReqType('organizer_unlock');
+                            setBillingNotice(null);
+                          }}
+                          className={`p-3 rounded-xl border text-left transition-colors ${
+                            reqType === 'organizer_unlock'
+                              ? 'border-[#0b2341] bg-white ring-2 ring-[#0b2341]/15'
+                              : 'border-slate-200 bg-white/70 hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="font-bold text-[#0b2341]">Licensing Code</div>
+                          <div className="font-mono tabular-nums font-extrabold text-sm text-sky-700 mt-0.5">
+                            {formatCurrencyCents(
+                              billingConfig.defaultPerTournamentFeeCents,
+                              billingConfig.currency
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            Member event rate
+                          </div>
+                        </button>
+
+                        {!myLeague && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              explicitPlanSelectedRef.current = true;
+                              setReqType('new_league');
+                              setBillingNotice(null);
+                            }}
+                            className={`p-3 rounded-xl border text-left transition-colors ${
+                              reqType === 'new_league'
+                                ? 'border-[#0b2341] bg-white ring-2 ring-[#0b2341]/15'
+                                : 'border-slate-200 bg-white/70 hover:border-slate-300'
+                            }`}
+                          >
+                            <div className="font-bold text-[#0b2341]">Organization</div>
+                            <div className="font-mono tabular-nums font-extrabold text-sm text-sky-700 mt-0.5">
+                              {formatCurrencyCents(
+                                billingConfig.defaultAnnualFeeCents,
+                                billingConfig.currency
+                              )}
+                              +
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              Annual league license
+                            </div>
+                          </button>
+                        )}
+
+                        {myLeague && myLeague.licenseStatus === 'active' && !myLeague.includesAllTournaments && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              explicitPlanSelectedRef.current = true;
+                              setReqType('upgrade_all_access');
+                              setBillingNotice(null);
+                            }}
+                            className={`p-3 rounded-xl border text-left transition-colors ${
+                              reqType === 'upgrade_all_access'
+                                ? 'border-[#0b2341] bg-white ring-2 ring-[#0b2341]/15'
+                                : 'border-slate-200 bg-white/70 hover:border-slate-300'
+                            }`}
+                          >
+                            <div className="font-bold text-[#0b2341]">All-Tournaments</div>
+                            <div className="font-mono tabular-nums font-extrabold text-sm text-emerald-700 mt-0.5">
+                              +
+                              {formatCurrencyCents(
+                                myLeague.allAccessFeeCents ?? billingConfig.defaultAllAccessFeeCents,
+                                billingConfig.currency
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              Upgrade org ($0/event)
+                            </div>
+                          </button>
+                        )}
+
+                        {canCreateTournament && (!myLeague || !myLeague.includesAllTournaments) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              explicitPlanSelectedRef.current = true;
+                              setReqType('credit_pack');
+                              setBillingNotice(null);
+                            }}
+                            className={`p-3 rounded-xl border text-left transition-colors ${
+                              reqType === 'credit_pack'
+                                ? 'border-[#0b2341] bg-white ring-2 ring-[#0b2341]/15'
+                                : 'border-slate-200 bg-white/70 hover:border-slate-300'
+                            }`}
+                          >
+                            <div className="font-bold text-[#0b2341]">Credit Pack</div>
+                            <div className="font-mono tabular-nums font-extrabold text-sm text-sky-700 mt-0.5">
+                              {formatCurrencyCents(
+                                myLeague
+                                  ? myLeague.perTournamentFeeCents
+                                  : billingConfig.defaultPerTournamentFeeCents,
+                                billingConfig.currency
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              Add event credits
+                            </div>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Step 2: Plan Details (Quantity or Code Check) */}
+                    {reqType === 'individual_tournament' && (
+                      <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-display text-sm font-bold text-[#0b2341]">
+                            Step 2 · How Many Tournaments?
+                          </span>
+                          <span className="font-mono tabular-nums font-bold text-slate-700">
+                            {formatCurrencyCents(individualFeePerEventCents, billingConfig.currency)} each
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-2">
+                          {[1, 2, 3, 5].map((qty) => (
+                            <button
+                              key={qty}
+                              type="button"
+                              onClick={() => setIndividualQty(qty)}
+                              className={`py-2 px-2 rounded-lg border text-center transition-colors ${
+                                individualQty === qty
+                                  ? 'border-[#0b2341] bg-[#0b2341] text-white font-bold'
+                                  : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 font-semibold'
+                              }`}
+                            >
+                              <div className="text-xs font-mono tabular-nums">{qty} Event{qty > 1 ? 's' : ''}</div>
+                              <div
+                                className={`text-[10px] font-mono tabular-nums ${
+                                  individualQty === qty ? 'text-sky-300' : 'text-slate-500'
+                                }`}
+                              >
+                                {formatCurrencyCents(qty * individualFeePerEventCents, billingConfig.currency)}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {reqType === 'organizer_unlock' && (
+                      <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-display text-sm font-bold text-[#0b2341]">
+                            Step 2 · Verify Licensing Code
+                          </span>
+                          {verifiedLicenseCode && (
+                            <span className="text-[11px] font-bold text-emerald-700">
+                              Code Verified
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            maxLength={64}
+                            value={unlockCodeInput}
+                            onChange={(e) => {
+                              setUnlockCodeInput(
+                                e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '')
+                              );
+                              setVerifiedLicenseCode(null);
+                              setUnlockQty(1);
+                              setCodeCheckError(null);
+                            }}
+                            placeholder="Enter code (e.g. OFSAA-2026)"
+                            className="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 font-mono uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                          />
+                          <button
+                            type="button"
+                            disabled={isValidatingCode || !unlockCodeInput.trim()}
+                            onClick={handleVerifyCode}
+                            className="px-4 py-2 rounded-lg bg-[#0b2341] hover:bg-[#07172b] disabled:opacity-50 text-white font-bold shrink-0"
+                          >
+                            {isValidatingCode ? 'Checking...' : 'Verify'}
+                          </button>
+                        </div>
+
+                        {codeCheckError && (
+                          <p className="text-[11px] font-semibold text-rose-700">{codeCheckError}</p>
+                        )}
+
+                        {verifiedLicenseCode && (
+                          <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <div className="font-bold">
+                                  {verifiedLicenseCode.code} — {verifiedLicenseCode.label}
+                                </div>
+                                <div className="text-[11px] text-emerald-800">
+                                  {verifiedLicenseCode.leagueName
+                                    ? `${verifiedLicenseCode.leagueName} · `
+                                    : ''}
+                                  Includes {Math.max(1, verifiedLicenseCode.creditsPerRedemption || 1)} event
+                                  {(verifiedLicenseCode.creditsPerRedemption || 1) === 1 ? '' : 's'} per pass
+                                </div>
+                              </div>
+                              <div className="font-mono tabular-nums font-bold text-sm">
+                                {formatCurrencyCents(verifiedLicenseCode.feeCents, billingConfig.currency)}
+                              </div>
+                            </div>
+
+                            {allowMultiUnlockQty && (
+                              <div className="grid grid-cols-4 gap-1.5 pt-1.5 border-t border-emerald-200/80">
+                                {[1, 2, 3, 5].map((q) => (
+                                  <button
+                                    key={q}
+                                    type="button"
+                                    onClick={() => setUnlockQty(q)}
+                                    className={`py-1.5 px-2 rounded border text-[11px] font-bold transition-colors ${
+                                      unlockQty === q
+                                        ? 'bg-emerald-700 text-white border-emerald-700'
+                                        : 'bg-white text-emerald-900 border-emerald-200 hover:bg-emerald-100/70'
+                                    }`}
+                                  >
+                                    {q} Pass{q > 1 ? 'es' : ''}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {reqType === 'new_league' && (
+                      <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-3">
+                        <div className="font-display text-sm font-bold text-[#0b2341]">
+                          Step 2 · Choose Organization Tier
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setNewLeagueIncludesAllAccess(false)}
+                            className={`p-3 rounded-xl border text-left transition-colors ${
+                              !newLeagueIncludesAllAccess
+                                ? 'border-[#0b2341] bg-slate-50 ring-2 ring-[#0b2341]/15'
+                                : 'border-slate-200 bg-white hover:border-slate-300'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-slate-900">Solo Org License</span>
+                              <span className="font-mono tabular-nums font-bold text-[#0b2341]">
+                                {formatCurrencyCents(billingConfig.defaultAnnualFeeCents, billingConfig.currency)}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-600 mt-1">
+                              Lower {formatCurrencyCents(billingConfig.defaultPerTournamentFeeCents, billingConfig.currency)} per-event code for member hosts.
+                            </p>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNewLeagueIncludesAllAccess(true);
+                              setNewLeagueCredits(0);
+                            }}
+                            className={`p-3 rounded-xl border text-left transition-colors ${
+                              newLeagueIncludesAllAccess
+                                ? 'border-[#0b2341] bg-slate-50 ring-2 ring-[#0b2341]/15'
+                                : 'border-slate-200 bg-white hover:border-slate-300'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-slate-900">+ All-Tournaments</span>
+                              <span className="font-mono tabular-nums font-bold text-emerald-700">
+                                {formatCurrencyCents(
+                                  billingConfig.defaultAnnualFeeCents + billingConfig.defaultAllAccessFeeCents,
+                                  billingConfig.currency
+                                )}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-600 mt-1">
+                              All events inside your league launch at $0/event all year.
+                            </p>
+                          </button>
+                        </div>
+
+                        {!newLeagueIncludesAllAccess && (
+                          <div>
+                            <label className="font-semibold text-slate-700 block mb-1">
+                              Optional Prepaid Event Credits
+                            </label>
+                            <div className="grid grid-cols-4 gap-2">
+                              {[0, 5, 10, 25].map((pack) => (
+                                <button
+                                  key={pack}
+                                  type="button"
+                                  onClick={() => setNewLeagueCredits(pack)}
+                                  className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold transition-colors ${
+                                    newLeagueCredits === pack
+                                      ? 'border-[#0b2341] bg-[#0b2341] text-white'
+                                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {pack === 0 ? 'None' : `+${pack} Events`}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Step 3: Payment Method & Fast Copy / Checkout */}
+                    <div
+                      className={`space-y-3 pt-1 ${
+                        reqType === 'organizer_unlock' && !verifiedLicenseCode ? 'opacity-60' : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-display text-sm font-bold text-[#0b2341]">
+                          Step 3 · Fast Payment
+                        </span>
+                        <span className="font-mono tabular-nums font-extrabold text-base text-[#0b2341]">
+                          Total:{' '}
+                          {formatCurrencyCents(calculatedRequestAmountCents, billingConfig.currency)}
+                        </span>
+                      </div>
+
+                      {/* Segmented Payment Method Selector */}
+                      <div className="flex flex-wrap gap-2">
+                        {stripeEnabled && calculatedRequestAmountCents >= 100 && (
+                          <button
+                            type="button"
+                            onClick={() => setReqPayMethod('stripe')}
+                            className={`flex-1 min-w-[130px] py-2 px-3 rounded-lg border font-bold text-xs flex items-center justify-center gap-1.5 transition-colors ${
+                              reqPayMethod === 'stripe'
+                                ? 'border-[#0b2341] bg-[#0b2341] text-white'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <CreditCard className="w-3.5 h-3.5" />
+                            <span>Credit / Debit Card</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setReqPayMethod('etransfer')}
+                          className={`flex-1 min-w-[130px] py-2 px-3 rounded-lg border font-bold text-xs transition-colors ${
+                            reqPayMethod === 'etransfer'
+                              ? 'border-[#0b2341] bg-[#0b2341] text-white'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          Interac e-Transfer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReqPayMethod('cheque')}
+                          className={`flex-1 min-w-[110px] py-2 px-3 rounded-lg border font-bold text-xs transition-colors ${
+                            reqPayMethod === 'cheque'
+                              ? 'border-[#0b2341] bg-[#0b2341] text-white'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          Cheque / Mail
+                        </button>
+                      </div>
+
+                      <div>
+                        <label className="font-semibold text-slate-700 block mb-1">
+                          {reqType === 'new_league'
+                            ? 'League / Association Name (Required)'
+                            : 'School, Club, or Tournament Label'}
+                        </label>
+                        <input
+                          type="text"
+                          required={reqType === 'new_league'}
+                          maxLength={120}
+                          value={reqLeagueName}
+                          onChange={(e) => setReqLeagueName(e.target.value)}
+                          placeholder={
+                            reqType === 'new_league'
+                              ? 'e.g. OFSAA Region or OVA Club'
+                              : 'e.g. Northwood Athletics'
+                          }
+                          className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-900"
+                        />
+                      </div>
+
+                      {reqType === 'credit_pack' && canCreateTournament && (
+                        <div>
+                          <label className="font-semibold text-slate-700 block mb-1">
+                            Additional Credits Pack
+                          </label>
+                          <div className="grid grid-cols-4 gap-2">
+                            {[1, 5, 10, 25].map((pack) => (
+                              <button
+                                key={pack}
+                                type="button"
+                                onClick={() => setReqCreditsPack(pack)}
+                                className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold transition-colors ${
+                                  reqCreditsPack === pack
+                                    ? 'border-[#0b2341] bg-[#0b2341] text-white'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                {pack} Event{pack > 1 ? 's' : ''}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {reqPayMethod === 'etransfer' && (
+                        <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2.5 text-[11px] text-slate-700">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <span className="text-slate-500">Send e-Transfer to:</span>{' '}
+                              <strong className="font-mono text-[#0b2341]">brent.nevills@gmail.com</strong>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyPayDetail('email', 'brent.nevills@gmail.com')}
+                              className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[#0b2341] font-bold flex items-center gap-1 transition-colors"
+                            >
+                              {copiedPayField === 'email' ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-600" />
+                                  <span className="text-emerald-700">Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" />
+                                  <span>Copy Email</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                            <div className="truncate">
+                              <span className="text-slate-500">Suggested memo:</span>{' '}
+                              <span className="font-mono text-slate-800">
+                                ScoreBox · {reqLeagueName.trim() || userEmail || 'Organizer'} ·{' '}
+                                {formatCurrencyCents(calculatedRequestAmountCents, billingConfig.currency)}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyPayDetail(
+                                  'memo',
+                                  `ScoreBox · ${reqLeagueName.trim() || userEmail || 'Organizer'} · ${formatCurrencyCents(
+                                    calculatedRequestAmountCents,
+                                    billingConfig.currency
+                                  )}`
+                                )
+                              }
+                              className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[#0b2341] font-bold flex items-center gap-1 transition-colors shrink-0"
+                            >
+                              {copiedPayField === 'memo' ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-600" />
+                                  <span className="text-emerald-700">Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" />
+                                  <span>Copy Memo</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {reqPayMethod === 'cheque' && (
+                        <div className="p-3 rounded-xl bg-white border border-slate-200 text-[11px] text-slate-700">
+                          <strong>Mailing a cheque?</strong> Email{' '}
+                          <a
+                            href="mailto:brent.nevills@gmail.com?subject=ScoreBox%20Cheque%20Mailing%20Address"
+                            className="font-semibold text-sky-700 underline hover:text-sky-900"
+                          >
+                            brent.nevills@gmail.com
+                          </a>{' '}
+                          for the mailing address (payable to ScoreBox).
+                        </div>
+                      )}
+
+                      {reqPayMethod !== 'stripe' && (
+                        <div>
+                          <label className="font-semibold text-slate-700 block mb-1">
+                            {reqPayMethod === 'cheque'
+                              ? 'Cheque # / Sender Name (Optional)'
+                              : 'Sender Email or e-Transfer Confirmation Note'}
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={400}
+                            value={reqNote}
+                            onChange={(e) => setReqNote(e.target.value)}
+                            placeholder={
+                              reqPayMethod === 'cheque'
+                                ? 'e.g. Cheque #1042 mailed from School Office'
+                                : 'e.g. Sent from treasurer@school.org'
+                            }
+                            className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-900"
+                          />
+                        </div>
+                      )}
+
+                      <div className="pt-1">
+                        {!isAuthenticated ? (
+                          <button
+                            type="button"
+                            onClick={handleSignIn}
+                            disabled={isSigningIn || !authReady}
+                            className="w-full py-2.5 px-4 rounded-xl bg-[#0b2341] hover:bg-[#07172b] disabled:opacity-50 text-white font-bold flex items-center justify-center gap-2 transition-colors"
+                          >
+                            <LogIn className="w-4 h-4 text-sky-400" />
+                            <span>
+                              {isSigningIn
+                                ? 'Signing in...'
+                                : `Sign in with Google to Pay (${formatCurrencyCents(
+                                    calculatedRequestAmountCents,
+                                    billingConfig.currency
+                                  )})`}
+                            </span>
+                          </button>
+                        ) : reqPayMethod === 'stripe' && stripeEnabled ? (
+                          <button
+                            type="button"
+                            disabled={
+                              isSubmittingBilling ||
+                              calculatedRequestAmountCents < 100 ||
+                              (reqType === 'organizer_unlock' && !verifiedLicenseCode)
+                            }
+                            onClick={handleStripeCheckoutClick}
+                            className="w-full py-2.5 px-4 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-bold flex items-center justify-center gap-2 transition-colors"
+                          >
+                            <CreditCard className="w-4 h-4" />
+                            <span>
+                              {isSubmittingBilling
+                                ? 'Opening Secure Card Checkout...'
+                                : `Pay Online with Card (${formatCurrencyCents(
+                                    calculatedRequestAmountCents,
+                                    billingConfig.currency
+                                  )})`}
+                            </span>
+                          </button>
+                        ) : (
+                          <button
+                            type="submit"
+                            disabled={
+                              isSubmittingBilling ||
+                              (reqType === 'organizer_unlock' && !verifiedLicenseCode)
+                            }
+                            className="w-full py-2.5 px-4 rounded-xl bg-[#0b2341] hover:bg-[#07172b] disabled:opacity-50 text-white font-bold transition-colors"
+                          >
+                            {isSubmittingBilling
+                              ? 'Submitting...'
+                              : reqPayMethod === 'cheque'
+                              ? `Submit Cheque Request (${formatCurrencyCents(
+                                  calculatedRequestAmountCents,
+                                  billingConfig.currency
+                                )})`
+                              : `Confirm e-Transfer Sent (${formatCurrencyCents(
+                                  calculatedRequestAmountCents,
+                                  billingConfig.currency
+                                )})`}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </form>
+
+                  {/* Recent Fee Ledger & Requests */}
+                  <div className="lg:col-span-5 space-y-3">
+                    <div className="font-display text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                      <Receipt className="w-4 h-4 text-sky-700" />
+                      <span>Payment Activity &amp; Included Hosting</span>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1.5">
+                      <div className="font-bold text-[#0b2341]">What every pass includes:</div>
+                      <div>· Multi-court score entry for co-convenors</div>
+                      <div>· Unlimited live spectator mobile views via shareable event link</div>
+                      <div>· Automated tiebreakers, bracket seeding &amp; PDF export</div>
+                    </div>
+
+                    {!isAuthenticated ? (
+                      <div className="p-5 bg-slate-50 border border-slate-200 rounded-xl text-slate-500 text-center">
+                        Sign in with Google to view past payment receipts and credits tied to your account.
+                      </div>
+                    ) : billingRequests.length === 0 && billingLedger.length === 0 ? (
+                      <div className="p-5 bg-slate-50 border border-slate-200 rounded-xl text-slate-500 text-center">
+                        No fee payments or unlock requests recorded yet.
+                      </div>
+                    ) : (
+                      <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                        {billingRequests.slice(0, 5).map((req) => (
+                          <div
+                            key={req.id}
+                            className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-sky-50/30"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 truncate">
+                                {req.requestType === 'individual_tournament'
+                                  ? `Individual Pass (${req.creditsRequested || 1} event${
+                                      (req.creditsRequested || 1) === 1 ? '' : 's'
+                                    })`
+                                  : req.requestType === 'organizer_unlock'
+                                  ? `Creation Unlock${req.licenseCode ? ` (${req.licenseCode})` : ''}`
+                                  : req.requestType === 'upgrade_all_access'
+                                  ? 'All-Tournaments Access Upgrade'
+                                  : req.requestType === 'new_league'
+                                  ? `Org License${req.includesAllTournaments ? ' + All-Tournaments' : ' (Solo)'}`
+                                  : `Request: ${req.requestType.replace(/_/g, ' ')}`}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {req.createdAt.slice(0, 10)} · {req.paymentMethod.replace(/_/g, ' ')}
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <div className="font-mono tabular-nums font-bold text-slate-900">
+                                {formatCurrencyCents(req.amountCents, req.currency)}
+                              </div>
+                              <span
+                                className={`text-[10px] font-bold uppercase ${
+                                  req.status === 'approved'
+                                    ? 'text-emerald-700'
+                                    : req.status === 'rejected'
+                                    ? 'text-rose-700'
+                                    : 'text-amber-800'
+                                }`}
+                              >
+                                {req.status}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                        {billingLedger.slice(0, 6).map((entry) => (
+                          <div
+                            key={entry.id}
+                            className="px-3.5 py-2.5 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-800 truncate">
+                                {entry.description}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {entry.createdAt.slice(0, 10)} · {entry.leagueName}
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <div className="font-mono tabular-nums font-bold text-slate-900">
+                                {formatCurrencyCents(entry.amountCents, entry.currency)}
+                              </div>
+                              <span className="text-[10px] font-bold uppercase text-slate-500">
+                                {entry.status}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {!isAuthenticated ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
               <div className="space-y-1.5 max-w-xl">
                 <h3 className="font-display text-lg font-bold text-slate-900">
-                  Sign in to access saved tournaments and purchase passes
+                  Sign in to manage your saved tournaments
                 </h3>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Log in with Firebase Google Sign-In to save tournaments to your account, purchase an Individual Pass, redeem an organization licensing code, or update live scores from any device.
+                  Log in with Firebase Google Sign-In to save tournaments to your account, share spectator links, and update live scores from any court or device.
                 </p>
               </div>
               <button
@@ -1732,894 +2628,7 @@ export const DesignPage: React.FC = () => {
             </div>
           ) : (
             <div className="space-y-5">
-              {/* Organizer Licensing Code & Fee Unlock Card (for non-super-admin users) */}
-              {!isSuperAdmin && (
-                <div
-                  ref={billingSectionRef}
-                  className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
-                >
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {canCreateTournament ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                        ) : (
-                          <KeyRound className="w-4 h-4 text-[#0b2341]" />
-                        )}
-                        <span className="font-display text-sm font-bold text-[#0b2341]">
-                          {canCreateTournament
-                            ? myLeague
-                              ? `${myLeague.name} (${myLeague.shortCode}) — Active`
-                              : 'Tournament Creation Unlocked'
-                            : 'Unlock Tournament Creation (Individual Pass, Licensing Code, or Org License)'}
-                        </span>
-                        {canCreateTournament ? (
-                          myCreatorRecord?.unlimitedAccess ? (
-                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase">
-                              Unlimited Access
-                            </span>
-                          ) : (myCreatorRecord?.tournamentCredits ?? 0) >= 1 ? (
-                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase tabular-nums">
-                              {myCreatorRecord?.tournamentCredits} Tournament Credit
-                              {myCreatorRecord?.tournamentCredits === 1 ? '' : 's'} Left
-                            </span>
-                          ) : myLeague ? (
-                            <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                myLeague.includesAllTournaments
-                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                  : 'bg-sky-50 text-sky-800 border border-sky-200'
-                              }`}
-                            >
-                              {myLeague.shortCode} ·{' '}
-                              {myLeague.includesAllTournaments
-                                ? 'All-Tournaments Access'
-                                : 'Solo License (Per-Event Fee)'}
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase">
-                              Active Access
-                            </span>
-                          )
-                        ) : pendingUnlockRequest ? (
-                          <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold uppercase">
-                            Confirmation Pending
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold uppercase">
-                            Locked
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
-                        {!canCreateTournament && licenseBlockReason ? (
-                          <span>{licenseBlockReason}</span>
-                        ) : myLeague ? (
-                          <>
-                            <span>
-                              Organization License Valid Until <strong>{myLeague.licenseExpiresAt}</strong>
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span>
-                              {myLeague.includesAllTournaments
-                                ? 'All organization tournaments included ($0 / event)'
-                                : myLeague.billingModel === 'credits'
-                                ? `Solo License · ${myLeague.tournamentCredits} Tournament Credit${
-                                    myLeague.tournamentCredits === 1 ? '' : 's'
-                                  } Left`
-                                : `Solo License · Each tournament pays ${formatCurrencyCents(
-                                    myLeague.perTournamentFeeCents,
-                                    billingConfig.currency
-                                  )}`}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span>Firebase hosting included</span>
-                          </>
-                        ) : myCreatorRecord?.licenseCode ? (
-                          <span>
-                            Pass Code:{' '}
-                            <strong className="font-mono text-[#0b2341]">
-                              {myCreatorRecord.licenseCode}
-                            </strong>{' '}
-                            · Firebase cloud hosting included
-                          </span>
-                        ) : (
-                          <span>
-                            Firebase cloud hosting is included by the site owner. Purchase an Individual Pass (no organization license needed) or verify an organization licensing code.
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setShowBillingPanel((v) => !v)}
-                      className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 self-start lg:self-auto shrink-0 transition-colors"
-                    >
-                      <KeyRound className="w-3.5 h-3.5 text-sky-700" />
-                      <span>
-                        {canCreateTournament
-                          ? 'Purchase Pass / Redeem Code'
-                          : showBillingPanel
-                          ? 'Hide Unlock Options'
-                          : 'Buy Pass or Enter Code'}
-                      </span>
-                      {showBillingPanel ? (
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </div>
-
-                  {/* Clear Individual vs Organization Pricing Strip */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-xs">
-                    <div>
-                      <div className="text-[11px] font-semibold text-slate-500">
-                        Individual Pass (No Org License)
-                      </div>
-                      <div className="font-mono tabular-nums font-bold text-[#0b2341] mt-0.5">
-                        {formatCurrencyCents(individualFeePerEventCents, billingConfig.currency)}{' '}
-                        <span className="font-sans font-normal text-[11px] text-slate-500">
-                          / event (no code needed)
-                        </span>
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] font-semibold text-slate-500">
-                        Licensed / Code Event Rate
-                      </div>
-                      <div className="font-mono tabular-nums font-bold text-[#0b2341] mt-0.5">
-                        {formatCurrencyCents(
-                          myLeague
-                            ? myLeague.perTournamentFeeCents
-                            : billingConfig.defaultPerTournamentFeeCents,
-                          billingConfig.currency
-                        )}{' '}
-                        <span className="font-sans font-normal text-[11px] text-slate-500">
-                          / event (with org/code)
-                        </span>
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] font-semibold text-slate-500">
-                        Solo Organization License
-                      </div>
-                      <div className="font-mono tabular-nums font-bold text-[#0b2341] mt-0.5">
-                        {formatCurrencyCents(
-                          myLeague ? myLeague.annualFeeCents : billingConfig.defaultAnnualFeeCents,
-                          billingConfig.currency
-                        )}{' '}
-                        <span className="font-sans font-normal text-[11px] text-slate-500">
-                          / yr
-                        </span>
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] font-semibold text-slate-500">
-                        + All-Tournaments Add-On
-                      </div>
-                      <div className="font-mono tabular-nums font-bold text-emerald-700 mt-0.5">
-                        +
-                        {formatCurrencyCents(
-                          myLeague
-                            ? myLeague.allAccessFeeCents ?? billingConfig.defaultAllAccessFeeCents
-                            : billingConfig.defaultAllAccessFeeCents,
-                          billingConfig.currency
-                        )}{' '}
-                        <span className="font-sans font-normal text-[11px] text-slate-500">
-                          / yr (all org events free)
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {pendingUnlockRequest && !canCreateTournament && (
-                    <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <strong>
-                          {pendingUnlockRequest.requestType === 'individual_tournament'
-                            ? 'Individual Tournament Pass Request Pending'
-                            : pendingUnlockRequest.requestType === 'new_league'
-                            ? 'League License Request Pending'
-                            : 'Unlock Request Pending Confirmation'}
-                          {pendingUnlockRequest.licenseCode
-                            ? ` (Code: ${pendingUnlockRequest.licenseCode})`
-                            : ''}
-                        </strong>{' '}
-                        — {formatCurrencyCents(pendingUnlockRequest.amountCents, pendingUnlockRequest.currency)} via{' '}
-                        {pendingUnlockRequest.paymentMethod.replace(/_/g, ' ')}. Access unlocks automatically once confirmed by the administrator.
-                      </div>
-                      <span className="text-[11px] font-mono tabular-nums text-amber-800 shrink-0">
-                        {pendingUnlockRequest.createdAt.slice(0, 10)}
-                      </span>
-                    </div>
-                  )}
-
-                  {billingNotice && (
-                    <div
-                      className={`p-3 rounded-xl text-xs font-medium border ${
-                        billingNotice.error
-                          ? 'bg-rose-50 text-rose-800 border-rose-200'
-                          : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      }`}
-                    >
-                      {billingNotice.text}
-                    </div>
-                  )}
-
-                  {showBillingPanel && (
-                    <div className="pt-4 border-t border-slate-200 grid grid-cols-1 lg:grid-cols-12 gap-6 text-xs">
-                      <form
-                        onSubmit={handleSubmitBillingRequest}
-                        className="lg:col-span-7 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-4"
-                      >
-                        <div className="inline-flex flex-wrap rounded-xl bg-slate-200/70 p-1 gap-1 w-full sm:w-auto">
-                          {!myLeague && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setReqType('individual_tournament');
-                                setBillingNotice(null);
-                              }}
-                              className={`flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
-                                reqType === 'individual_tournament'
-                                  ? 'bg-[#0b2341] text-white'
-                                  : 'text-slate-700 hover:text-slate-950'
-                              }`}
-                            >
-                              Individual Pass (No Org ·{' '}
-                              {formatCurrencyCents(individualFeePerEventCents, billingConfig.currency)})
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setReqType('organizer_unlock');
-                              setBillingNotice(null);
-                            }}
-                            className={`flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
-                              reqType === 'organizer_unlock'
-                                ? 'bg-[#0b2341] text-white'
-                                : 'text-slate-700 hover:text-slate-950'
-                            }`}
-                          >
-                            Use Licensing Code (
-                            {formatCurrencyCents(
-                              billingConfig.defaultPerTournamentFeeCents,
-                              billingConfig.currency
-                            )}
-                            )
-                          </button>
-                          {!myLeague && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setReqType('new_league');
-                                setBillingNotice(null);
-                              }}
-                              className={`flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
-                                reqType === 'new_league'
-                                  ? 'bg-[#0b2341] text-white'
-                                  : 'text-slate-700 hover:text-slate-950'
-                              }`}
-                            >
-                              Organization License
-                            </button>
-                          )}
-                          {myLeague && myLeague.licenseStatus === 'active' && !myLeague.includesAllTournaments && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setReqType('upgrade_all_access');
-                                setBillingNotice(null);
-                              }}
-                              className={`flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
-                                reqType === 'upgrade_all_access'
-                                  ? 'bg-[#0b2341] text-white'
-                                  : 'text-slate-700 hover:text-slate-950'
-                              }`}
-                            >
-                              Add All-Tournaments Access
-                            </button>
-                          )}
-                          {canCreateTournament && (!myLeague || !myLeague.includesAllTournaments) && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setReqType('credit_pack');
-                                setBillingNotice(null);
-                              }}
-                              className={`flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
-                                reqType === 'credit_pack'
-                                  ? 'bg-[#0b2341] text-white'
-                                  : 'text-slate-700 hover:text-slate-950'
-                              }`}
-                            >
-                              Buy Tournament Credits
-                            </button>
-                          )}
-                        </div>
-
-                        {reqType === 'individual_tournament' && (
-                          <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-display text-sm font-bold text-[#0b2341]">
-                                Individual Tournament Pass (No Organization License Required)
-                              </span>
-                              <span className="font-mono tabular-nums font-bold text-slate-900">
-                                {formatCurrencyCents(individualFeePerEventCents, billingConfig.currency)}{' '}
-                                / tournament
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-slate-600 leading-relaxed">
-                              Host a standalone tournament without an annual league license or licensing code. Select how many events you want to unlock below.
-                            </p>
-                            <div className="flex items-center justify-between gap-3 pt-1">
-                              <label className="font-semibold text-slate-700">
-                                Number of Tournaments:
-                              </label>
-                              <select
-                                value={individualQty}
-                                onChange={(e) =>
-                                  setIndividualQty(Math.max(1, Number(e.target.value) || 1))
-                                }
-                                className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 font-bold text-slate-900"
-                              >
-                                <option value={1}>
-                                  1 Tournament (
-                                  {formatCurrencyCents(
-                                    individualFeePerEventCents,
-                                    billingConfig.currency
-                                  )}
-                                  )
-                                </option>
-                                <option value={2}>
-                                  2 Tournaments (
-                                  {formatCurrencyCents(
-                                    2 * individualFeePerEventCents,
-                                    billingConfig.currency
-                                  )}
-                                  )
-                                </option>
-                                <option value={3}>
-                                  3 Tournaments (
-                                  {formatCurrencyCents(
-                                    3 * individualFeePerEventCents,
-                                    billingConfig.currency
-                                  )}
-                                  )
-                                </option>
-                                <option value={5}>
-                                  5 Tournaments (
-                                  {formatCurrencyCents(
-                                    5 * individualFeePerEventCents,
-                                    billingConfig.currency
-                                  )}
-                                  )
-                                </option>
-                              </select>
-                            </div>
-                          </div>
-                        )}
-
-                        {reqType === 'organizer_unlock' && (
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between">
-                              <span className="font-display text-sm font-bold text-slate-900">
-                                Step 1: Verify Licensing Code
-                              </span>
-                              {verifiedLicenseCode && (
-                                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px] uppercase">
-                                  Verified
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              <input
-                                type="text"
-                                maxLength={64}
-                                value={unlockCodeInput}
-                                onChange={(e) => {
-                                  setUnlockCodeInput(
-                                    e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '')
-                                  );
-                                  setVerifiedLicenseCode(null);
-                                  setUnlockQty(1);
-                                  setCodeCheckError(null);
-                                }}
-                                placeholder="Enter licensing code (e.g. OFSAA-2026 or ORG-2026-...)"
-                                className="flex-1 bg-white border border-slate-200 rounded-lg px-3 py-2 font-mono uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
-                              />
-                              <button
-                                type="button"
-                                disabled={isValidatingCode || !unlockCodeInput.trim()}
-                                onClick={handleVerifyCode}
-                                className="px-4 py-2 rounded-lg bg-[#0b2341] hover:bg-[#07172b] disabled:opacity-50 text-white font-bold shrink-0"
-                              >
-                                {isValidatingCode ? 'Checking...' : 'Verify Code'}
-                              </button>
-                            </div>
-
-                            {codeCheckError && (
-                              <p className="text-[11px] font-semibold text-rose-700">
-                                {codeCheckError}
-                              </p>
-                            )}
-
-                            {verifiedLicenseCode && (
-                              <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-2">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div>
-                                    <div className="font-bold">
-                                      {verifiedLicenseCode.code} — {verifiedLicenseCode.label}
-                                    </div>
-                                    <div className="text-[11px] text-emerald-800">
-                                      {verifiedLicenseCode.leagueName
-                                        ? `League: ${verifiedLicenseCode.leagueName} · `
-                                        : ''}
-                                      Includes{' '}
-                                      <strong>
-                                        {Math.max(1, verifiedLicenseCode.creditsPerRedemption || 1)}
-                                      </strong>{' '}
-                                      tournament
-                                      {(verifiedLicenseCode.creditsPerRedemption || 1) === 1
-                                        ? ''
-                                        : 's'}{' '}
-                                      per payment
-                                    </div>
-                                  </div>
-                                  <div className="font-mono tabular-nums font-bold text-sm">
-                                    {formatCurrencyCents(
-                                      verifiedLicenseCode.feeCents,
-                                      billingConfig.currency
-                                    )}{' '}
-                                    / pass
-                                  </div>
-                                </div>
-
-                                {allowMultiUnlockQty && (
-                                  <div className="flex items-center justify-between pt-1.5 border-t border-emerald-200/80">
-                                    <label className="text-[11px] font-semibold text-emerald-900">
-                                      Number of Tournament Passes:
-                                    </label>
-                                    <select
-                                      value={unlockQty}
-                                      onChange={(e) => setUnlockQty(Math.max(1, Number(e.target.value)))}
-                                      className="bg-white border border-emerald-300 rounded-md px-2 py-1 text-[11px] font-bold text-slate-900"
-                                    >
-                                      <option value={1}>
-                                        1 Pass ({verifiedLicenseCode.creditsPerRedemption || 1} Tournament)
-                                      </option>
-                                      <option value={2}>
-                                        2 Passes ({2 * (verifiedLicenseCode.creditsPerRedemption || 1)}{' '}
-                                        Tournaments)
-                                      </option>
-                                      <option value={3}>
-                                        3 Passes ({3 * (verifiedLicenseCode.creditsPerRedemption || 1)}{' '}
-                                        Tournaments)
-                                      </option>
-                                      <option value={5}>
-                                        5 Passes ({5 * (verifiedLicenseCode.creditsPerRedemption || 1)}{' '}
-                                        Tournaments)
-                                      </option>
-                                    </select>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        <div
-                          className={`space-y-3 ${
-                            reqType === 'organizer_unlock' ? 'pt-3 border-t border-slate-200' : ''
-                          } ${
-                            reqType === 'organizer_unlock' && !verifiedLicenseCode
-                              ? 'opacity-60'
-                              : ''
-                          }`}
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="font-display text-sm font-bold text-slate-900">
-                              {reqType === 'new_league'
-                                ? 'Organization License Application'
-                                : reqType === 'upgrade_all_access'
-                                ? 'Add All-Tournaments Access to Organization'
-                                : reqType === 'organizer_unlock'
-                                ? 'Step 2: Complete Per-Tournament Fee Payment'
-                                : 'Complete Fee Payment'}
-                            </span>
-                            <span className="font-mono tabular-nums font-bold text-sm text-[#0b2341]">
-                              {formatCurrencyCents(
-                                calculatedRequestAmountCents,
-                                billingConfig.currency
-                              )}
-                            </span>
-                          </div>
-
-                          {billingConfig.paymentInstructions && (
-                            <p className="text-[11px] text-slate-600 bg-white border border-slate-200 rounded-lg p-2.5 leading-relaxed">
-                              {billingConfig.paymentInstructions}
-                            </p>
-                          )}
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            <div>
-                              <label className="font-semibold text-slate-700 block mb-1">
-                                {reqType === 'new_league'
-                                  ? 'League / Association Name (Required)'
-                                  : 'Organization / School / League'}
-                              </label>
-                              <input
-                                type="text"
-                                required={reqType === 'new_league'}
-                                maxLength={120}
-                                value={reqLeagueName}
-                                onChange={(e) => setReqLeagueName(e.target.value)}
-                                placeholder={
-                                  reqType === 'new_league'
-                                    ? 'e.g. OFSAA Volleyball or OVA Region'
-                                    : 'e.g. St. Clair Athletics or Club Name'
-                                }
-                                className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-900"
-                              />
-                            </div>
-
-                            <div>
-                              <label className="font-semibold text-slate-700 block mb-1">
-                                Payment Method
-                              </label>
-                              <select
-                                value={reqPayMethod}
-                                onChange={(e) =>
-                                  setReqPayMethod(e.target.value as BillingRequestPaymentMethod)
-                                }
-                                className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-slate-900"
-                              >
-                                <option value="etransfer">Interac e-Transfer</option>
-                                <option value="cheque">Cheque (Mail)</option>
-                              </select>
-                            </div>
-                          </div>
-
-                          {reqPayMethod === 'etransfer' && (
-                            <div className="p-2.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px] text-sky-950">
-                              <span className="font-bold">Interac e-Transfer:</span> Send to{' '}
-                              <span className="font-semibold">brent.nevills@gmail.com</span> and
-                              include your League Name &amp; Licensing Code.
-                            </div>
-                          )}
-
-                          {reqPayMethod === 'cheque' && (
-                            <div className="p-2.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px] text-sky-950">
-                              <span className="font-bold">Mailing a cheque?</span> Email{' '}
-                              <a
-                                href="mailto:brent.nevills@gmail.com?subject=ScoreBox%20Cheque%20Mailing%20Address"
-                                className="font-semibold underline hover:text-sky-700"
-                              >
-                                brent.nevills@gmail.com
-                              </a>{' '}
-                              for the mailing address (payable to ScoreBox).
-                            </div>
-                          )}
-
-                          {reqType === 'new_league' && (
-                            <div className="space-y-3">
-                              <div>
-                                <label className="font-semibold text-slate-700 block mb-1.5">
-                                  Organization Licensing Option
-                                </label>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setNewLeagueIncludesAllAccess(false)}
-                                    className={`p-3 rounded-xl border text-left transition-colors ${
-                                      !newLeagueIncludesAllAccess
-                                        ? 'border-[#0b2341] bg-white ring-2 ring-[#0b2341]/20'
-                                        : 'border-slate-200 bg-white/70 hover:border-slate-300'
-                                    }`}
-                                  >
-                                    <div className="flex items-center justify-between gap-2">
-                                      <span className="font-bold text-slate-900">
-                                        Solo Organization License
-                                      </span>
-                                      <span className="font-mono tabular-nums font-bold text-[#0b2341]">
-                                        {formatCurrencyCents(
-                                          billingConfig.defaultAnnualFeeCents,
-                                          billingConfig.currency
-                                        )}
-                                      </span>
-                                    </div>
-                                    <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
-                                      License fee only. Each tournament in the organization pays{' '}
-                                      {formatCurrencyCents(
-                                        billingConfig.defaultPerTournamentFeeCents,
-                                        billingConfig.currency
-                                      )}{' '}
-                                      per event.
-                                    </p>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setNewLeagueIncludesAllAccess(true);
-                                      setNewLeagueCredits(0);
-                                    }}
-                                    className={`p-3 rounded-xl border text-left transition-colors ${
-                                      newLeagueIncludesAllAccess
-                                        ? 'border-[#0b2341] bg-white ring-2 ring-[#0b2341]/20'
-                                        : 'border-slate-200 bg-white/70 hover:border-slate-300'
-                                    }`}
-                                  >
-                                    <div className="flex items-center justify-between gap-2">
-                                      <span className="font-bold text-slate-900">
-                                        License + All-Tournaments Access
-                                      </span>
-                                      <span className="font-mono tabular-nums font-bold text-emerald-700">
-                                        {formatCurrencyCents(
-                                          billingConfig.defaultAnnualFeeCents +
-                                            billingConfig.defaultAllAccessFeeCents,
-                                          billingConfig.currency
-                                        )}
-                                      </span>
-                                    </div>
-                                    <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
-                                      Includes{' '}
-                                      {formatCurrencyCents(
-                                        billingConfig.defaultAllAccessFeeCents,
-                                        billingConfig.currency
-                                      )}{' '}
-                                      add-on so every tournament in your organization gets free access.
-                                    </p>
-                                  </button>
-                                </div>
-                              </div>
-
-                              {!newLeagueIncludesAllAccess && (
-                                <div>
-                                  <label className="font-semibold text-slate-700 block mb-1">
-                                    Starting Tournament Credits Bundle (Optional)
-                                  </label>
-                                  <select
-                                    value={newLeagueCredits}
-                                    onChange={(e) => setNewLeagueCredits(Number(e.target.value))}
-                                    className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-slate-900"
-                                  >
-                                    <option value={0}>Solo Organization License Only (+0 credits)</option>
-                                    <option value={5}>
-                                      +5 Tournament Credits (
-                                      {formatCurrencyCents(
-                                        5 * billingConfig.defaultPerTournamentFeeCents,
-                                        billingConfig.currency
-                                      )}
-                                      )
-                                    </option>
-                                    <option value={10}>
-                                      +10 Tournament Credits (
-                                      {formatCurrencyCents(
-                                        10 * billingConfig.defaultPerTournamentFeeCents,
-                                        billingConfig.currency
-                                      )}
-                                      )
-                                    </option>
-                                    <option value={25}>
-                                      +25 Tournament Credits (
-                                      {formatCurrencyCents(
-                                        25 * billingConfig.defaultPerTournamentFeeCents,
-                                        billingConfig.currency
-                                      )}
-                                      )
-                                    </option>
-                                  </select>
-                                </div>
-                              )}
-                            </div>
-                          )}
-
-                          {canCreateTournament && reqType !== 'organizer_unlock' && reqType !== 'new_league' && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                              <div>
-                                <label className="font-semibold text-slate-700 block mb-1">
-                                  Request Type
-                                </label>
-                                <select
-                                  value={reqType}
-                                  onChange={(e) =>
-                                    setReqType(e.target.value as BillingRequestType)
-                                  }
-                                  className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-slate-900"
-                                >
-                                  {(!myLeague || !myLeague.includesAllTournaments) && (
-                                    <option value="credit_pack">Buy Tournament Credits</option>
-                                  )}
-                                  {myLeague && !myLeague.includesAllTournaments && (
-                                    <option value="upgrade_all_access">
-                                      Add All-Tournaments Access (+
-                                      {formatCurrencyCents(
-                                        myLeague.allAccessFeeCents ??
-                                          billingConfig.defaultAllAccessFeeCents,
-                                        billingConfig.currency
-                                      )}
-                                      )
-                                    </option>
-                                  )}
-                                  {myLeague && (
-                                    <option value="annual_renewal">
-                                      Renew Annual License (+1 Year)
-                                    </option>
-                                  )}
-                                  {myLeague && myLeague.unbilledFeesCents > 0 && (
-                                    <option value="invoice_payment">
-                                      Pay Unbilled Balance (
-                                      {formatCurrencyCents(
-                                        myLeague.unbilledFeesCents,
-                                        billingConfig.currency
-                                      )}
-                                      )
-                                    </option>
-                                  )}
-                                </select>
-                              </div>
-
-                              {reqType === 'credit_pack' && (
-                                <div>
-                                  <label className="font-semibold text-slate-700 block mb-1">
-                                    Credit Pack Size
-                                  </label>
-                                  <select
-                                    value={reqCreditsPack}
-                                    onChange={(e) => setReqCreditsPack(Number(e.target.value))}
-                                    className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-slate-900"
-                                  >
-                                    <option value={1}>1 Tournament</option>
-                                    <option value={5}>5 Tournaments</option>
-                                    <option value={10}>10 Tournaments</option>
-                                    <option value={25}>25 Tournaments</option>
-                                  </select>
-                                </div>
-                              )}
-                            </div>
-                          )}
-
-                          <div>
-                            <label className="font-semibold text-slate-700 block mb-1">
-                              e-Transfer Confirmation / Cheque #
-                            </label>
-                            <input
-                              type="text"
-                              maxLength={400}
-                              value={reqNote}
-                              onChange={(e) => setReqNote(e.target.value)}
-                              placeholder="e.g. e-Transfer sent from name@email.com or Cheque #1042"
-                              className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-900"
-                            />
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
-                            <button
-                              type="submit"
-                              disabled={
-                                isSubmittingBilling ||
-                                (reqType === 'organizer_unlock' && !verifiedLicenseCode)
-                              }
-                              className="px-4 py-2 rounded-lg bg-[#0b2341] hover:bg-[#07172b] disabled:opacity-50 text-white font-bold"
-                            >
-                              {isSubmittingBilling
-                                ? 'Submitting...'
-                                : `Submit Fee Confirmation (${formatCurrencyCents(
-                                    calculatedRequestAmountCents,
-                                    billingConfig.currency
-                                  )})`}
-                            </button>
-
-                            {stripeEnabled && calculatedRequestAmountCents >= 100 && (
-                              <button
-                                type="button"
-                                disabled={
-                                  isSubmittingBilling ||
-                                  (reqType === 'organizer_unlock' && !verifiedLicenseCode)
-                                }
-                                onClick={handleStripeCheckoutClick}
-                                className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-bold flex items-center gap-1.5"
-                              >
-                                <CreditCard className="w-3.5 h-3.5" />
-                                <span>Pay Online with Card</span>
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </form>
-
-                      {/* Recent Fee Ledger & Requests */}
-                      <div className="lg:col-span-5 space-y-3">
-                        <div className="font-display text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                          <Receipt className="w-4 h-4 text-sky-700" />
-                          <span>Unlock &amp; Payment Activity</span>
-                        </div>
-
-                        {billingRequests.length === 0 && billingLedger.length === 0 ? (
-                          <div className="p-5 bg-slate-50 border border-slate-200 rounded-xl text-slate-500 text-center">
-                            No fee payments or unlock requests recorded yet.
-                          </div>
-                        ) : (
-                          <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-72 overflow-y-auto">
-                            {billingRequests.slice(0, 5).map((req) => (
-                              <div
-                                key={req.id}
-                                className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-sky-50/30"
-                              >
-                                <div className="min-w-0">
-                                  <div className="font-semibold text-slate-900 truncate">
-                                    {req.requestType === 'individual_tournament'
-                                      ? `Individual Pass (${req.creditsRequested || 1} event${
-                                          (req.creditsRequested || 1) === 1 ? '' : 's'
-                                        })`
-                                      : req.requestType === 'organizer_unlock'
-                                      ? `Creation Unlock${
-                                          req.licenseCode ? ` (${req.licenseCode})` : ''
-                                        }`
-                                      : req.requestType === 'upgrade_all_access'
-                                      ? 'All-Tournaments Access Upgrade'
-                                      : req.requestType === 'new_league'
-                                      ? `Org License${req.includesAllTournaments ? ' + All-Tournaments' : ' (Solo)'}`
-                                      : `Request: ${req.requestType.replace(/_/g, ' ')}`}
-                                  </div>
-                                  <div className="text-[11px] text-slate-500">
-                                    {req.createdAt.slice(0, 10)} · {req.paymentMethod.replace(/_/g, ' ')}
-                                  </div>
-                                </div>
-                                <div className="text-right shrink-0">
-                                  <div className="font-mono tabular-nums font-bold text-slate-900">
-                                    {formatCurrencyCents(req.amountCents, req.currency)}
-                                  </div>
-                                  <span
-                                    className={`text-[10px] font-bold uppercase ${
-                                      req.status === 'approved'
-                                        ? 'text-emerald-700'
-                                        : req.status === 'rejected'
-                                        ? 'text-rose-700'
-                                        : 'text-amber-800'
-                                    }`}
-                                  >
-                                    {req.status}
-                                  </span>
-                                </div>
-                              </div>
-                            ))}
-                            {billingLedger.slice(0, 6).map((entry) => (
-                              <div
-                                key={entry.id}
-                                className="px-3.5 py-2.5 flex items-center justify-between gap-2"
-                              >
-                                <div className="min-w-0">
-                                  <div className="font-semibold text-slate-800 truncate">
-                                    {entry.description}
-                                  </div>
-                                  <div className="text-[11px] text-slate-500">
-                                    {entry.createdAt.slice(0, 10)} · {entry.leagueName}
-                                  </div>
-                                </div>
-                                <div className="text-right shrink-0">
-                                  <div className="font-mono tabular-nums font-bold text-slate-900">
-                                    {formatCurrencyCents(entry.amountCents, entry.currency)}
-                                  </div>
-                                  <span className="text-[10px] font-bold uppercase text-slate-500">
-                                    {entry.status}
-                                  </span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
+              {/* My Tournaments Toolbar & Grid */}
 
               {/* Filter & Search Toolbar */}
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
@@ -2731,11 +2740,16 @@ export const DesignPage: React.FC = () => {
                       >
                         <div className="space-y-3">
                           <div className="flex items-start gap-3">
-                            {item.logoUrl && !item.logoUrl.startsWith('cloud-logo://') ? (
+                            {item.logoUrl &&
+                            !item.logoUrl.startsWith('cloud-logo://') &&
+                            !brokenLogoIds[item.id] ? (
                               <img
                                 src={item.logoUrl}
                                 alt={item.name}
                                 referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setBrokenLogoIds((prev) => ({ ...prev, [item.id]: true }))
+                                }
                                 className="w-11 h-11 rounded-xl object-contain bg-slate-50 border border-slate-200 p-1 shrink-0"
                               />
                             ) : (
@@ -2911,11 +2925,7 @@ export const DesignPage: React.FC = () => {
             onClick={goHome}
             className="flex items-center gap-2 font-display font-extrabold text-[#0b2341] hover:opacity-85 transition-opacity"
           >
-            <img
-              src="/assets/aistudio/image_af891be9.png"
-              alt="ScoreBox logo"
-              className="h-6 w-auto object-contain shrink-0"
-            />
+            <ScoreBoxMark variant="light" className="h-5 w-auto shrink-0" />
             <span>{siteDefaults.hubTitle || 'ScoreBox'}</span>
           </button>
           <div className="flex items-center gap-4">

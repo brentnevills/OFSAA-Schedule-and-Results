@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTournament } from '../context/TournamentContext';
 import { TournamentLogo } from './TournamentLogo';
+import { ScoreBoxMark } from './ScoreBoxBrand';
 import {
   ShieldCheck,
   Calendar,
@@ -9,7 +10,6 @@ import {
   Download,
   MapPin,
   Share2,
-  Home,
   Check,
   Radio,
   Settings,
@@ -65,11 +65,7 @@ export const Header: React.FC<HeaderProps> = ({
             className="flex items-center gap-2 text-left whitespace-nowrap shrink-0 hover:opacity-85 transition-opacity"
             title={isPreviewMode ? 'Back to Create Studio' : 'Back to ScoreBox Home'}
           >
-            <img
-              src="/assets/aistudio/image_af891be9.png"
-              alt="ScoreBox logo"
-              className="h-6 w-auto object-contain shrink-0"
-            />
+            <ScoreBoxMark variant="light" className="h-5 w-auto shrink-0" />
             <span className="font-display text-sm font-extrabold tracking-tight text-[#0b2341]">
               {siteDefaults.hubTitle || 'ScoreBox'}
             </span>
@@ -86,7 +82,7 @@ export const Header: React.FC<HeaderProps> = ({
                   type="button"
                   onClick={() =>
                     exitTournamentPreview({
-                      openBilling: isAuthenticated && !canCreateTournament && !isSuperAdmin,
+                      openBilling: !canCreateTournament && !isSuperAdmin,
                     })
                   }
                   className="px-2.5 py-1 rounded-md bg-[#0b2341] hover:bg-[#07172b] text-white text-[11px] font-bold flex items-center gap-1 transition-colors"
@@ -123,25 +119,9 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 sm:py-3">
-        <div className="flex items-center justify-between gap-3">
-          {/* Home link + Title & Custom Logo */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+          {/* Tournament Title & Custom Logo */}
           <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => (isPreviewMode ? exitTournamentPreview() : goHome())}
-              className="p-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-t-primary-fg transition-colors shrink-0"
-              title={
-                isPreviewMode
-                  ? 'Return to Tournament Studio'
-                  : isAuthenticated
-                  ? 'Back to My Tournaments'
-                  : 'Back to ScoreBox Home'
-              }
-              aria-label="Back to Home"
-            >
-              <Home className="w-4 h-4 text-t-accent" />
-            </button>
-
             <TournamentLogo size="md" />
 
             <div className="min-w-0">
@@ -206,7 +186,7 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           {/* Quick Actions & Convenor Status */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {!isPreviewMode && (
               <button
                 type="button"

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ScoreBoxMark } from './ScoreBoxBrand';
 import {
   DEFAULT_BILLING_CONFIG,
   DEFAULT_SITE_DEFAULTS,
@@ -885,9 +886,10 @@ export const SiteAdminSettingsPage: React.FC = () => {
             <button
               type="button"
               onClick={goHome}
-              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold flex items-center gap-1.5 transition-colors shrink-0"
+              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold flex items-center gap-2 transition-colors shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5 text-sky-400" />
+              <ScoreBoxMark variant="dark" className="h-4 w-auto shrink-0" />
               <span className="hidden sm:inline">ScoreBox</span>
               <span className="sm:hidden">Hub</span>
             </button>

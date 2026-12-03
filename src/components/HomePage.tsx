@@ -1,11 +1,19 @@
-import React, { useState } from 'react';
-import { DEFAULT_BILLING_CONFIG, useTournament } from '../context/TournamentContext';
+import React, { useMemo, useState } from 'react';
+import { DEFAULT_BILLING_CONFIG, DesignPlanTarget, useTournament } from '../context/TournamentContext';
 import { formatCurrencyCents } from '../types/billing';
+import { ScoreBoxMark } from './ScoreBoxBrand';
 import {
   ArrowRight,
+  Building2,
   Check,
+  CreditCard,
+  Eye,
+  KeyRound,
   LayoutGrid,
+  Mail,
   MapPin,
+  Minus,
+  Plus,
   Share2,
   ShieldCheck,
   Trophy,
@@ -16,6 +24,7 @@ import teamHuddleImg from '../assets/images/varsity_team_huddle_1796248375714.jp
 import trophyCourtImg from '../assets/images/championship_trophy_court_1796248376143.jpg';
 
 type SampleTabKey = 'standings' | 'schedule' | 'bracket';
+type EstimatorTierKey = 'single' | 'multi' | 'league';
 
 interface EditorialPhotoProps {
   src: string;
@@ -38,7 +47,7 @@ const EditorialPhoto: React.FC<EditorialPhotoProps> = ({
 
   return (
     <div
-      className={`relative w-full ${aspectClass} overflow-hidden rounded-2xl bg-[#0b2341] border border-slate-200`}
+      className={`relative w-full ${aspectClass} overflow-hidden rounded-xl bg-[#0b2341] border border-slate-200`}
     >
       {!hasError ? (
         <img
@@ -191,12 +200,18 @@ export const HomePage: React.FC = () => {
     isSuperAdmin,
     siteDefaults,
     billingConfig,
+    stripeEnabled,
     myTournaments,
     openDesignPage,
     openSiteAdminSettings,
   } = useTournament();
 
   const [activeSampleTab, setActiveSampleTab] = useState<SampleTabKey>('standings');
+
+  // Interactive Cost Estimator state
+  const [estimatorTier, setEstimatorTier] = useState<EstimatorTierKey>('single');
+  const [estimatedEventCount, setEstimatedEventCount] = useState<number>(3);
+  const [hasOrgCode, setHasOrgCode] = useState<boolean>(false);
 
   const scrollToId = (id: string) => {
     const el = document.getElementById(id);
@@ -208,29 +223,81 @@ export const HomePage: React.FC = () => {
   const individualFeeCents =
     billingConfig.defaultIndividualTournamentFeeCents ??
     DEFAULT_BILLING_CONFIG.defaultIndividualTournamentFeeCents;
+  const perEventCodeFeeCents =
+    billingConfig.defaultPerTournamentFeeCents ??
+    DEFAULT_BILLING_CONFIG.defaultPerTournamentFeeCents;
+  const annualSoloFeeCents =
+    billingConfig.defaultAnnualFeeCents ?? DEFAULT_BILLING_CONFIG.defaultAnnualFeeCents;
+  const allAccessAddonCents =
+    billingConfig.defaultAllAccessFeeCents ?? DEFAULT_BILLING_CONFIG.defaultAllAccessFeeCents;
+  const annualAllAccessFeeCents = annualSoloFeeCents + allAccessAddonCents;
+
+  const estimatorSummary = useMemo(() => {
+    if (estimatorTier === 'league') {
+      const recommendAllAccess = estimatedEventCount >= 6;
+      const plan: DesignPlanTarget = recommendAllAccess
+        ? 'new_league_all_access'
+        : 'new_league_solo';
+      const totalCents = recommendAllAccess ? annualAllAccessFeeCents : annualSoloFeeCents;
+      return {
+        plan,
+        planLabel: recommendAllAccess
+          ? 'Annual Organization License + All-Tournaments'
+          : 'Annual Organization License (Solo)',
+        totalCents,
+        unitNote: recommendAllAccess
+          ? 'per year · unlimited $0 member tournaments'
+          : `per year · member events at ${formatCurrencyCents(perEventCodeFeeCents, billingConfig.currency)} each`,
+        savingsCents: recommendAllAccess
+          ? Math.max(0, estimatedEventCount * individualFeeCents - annualAllAccessFeeCents)
+          : 0,
+      };
+    }
+
+    const qty = estimatorTier === 'single' ? 1 : Math.max(2, estimatedEventCount);
+    const plan: DesignPlanTarget = hasOrgCode ? 'organizer_unlock' : 'individual_tournament';
+    const unitCents = hasOrgCode ? perEventCodeFeeCents : individualFeeCents;
+    const totalCents = qty * unitCents;
+    const standaloneTotal = qty * individualFeeCents;
+
+    return {
+      plan,
+      planLabel: hasOrgCode
+        ? `Organization Code Rate (${qty} ${qty === 1 ? 'Tournament' : 'Tournaments'})`
+        : `Individual Tournament Pass (${qty} ${qty === 1 ? 'Tournament' : 'Tournaments'})`,
+      totalCents,
+      unitNote: `${formatCurrencyCents(unitCents, billingConfig.currency)} per tournament`,
+      savingsCents: hasOrgCode ? Math.max(0, standaloneTotal - totalCents) : 0,
+    };
+  }, [
+    estimatorTier,
+    estimatedEventCount,
+    hasOrgCode,
+    individualFeeCents,
+    perEventCodeFeeCents,
+    annualSoloFeeCents,
+    annualAllAccessFeeCents,
+    billingConfig.currency,
+  ]);
 
   return (
     <div className="min-h-screen bg-[#f8fafc] text-slate-900 flex flex-col">
       {/* Three-Zone Top Navigation Bar */}
       <header className="bg-white/95 backdrop-blur-md border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Unboxed SB Logo + ScoreBox Brand Wordmark */}
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
+          {/* Zone 1: Unboxed Vector SB Logo + ScoreBox Wordmark */}
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
             className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 rounded-md"
           >
-            <img
-              src="/assets/aistudio/image_af891be9.png"
-              alt="ScoreBox logo"
-              className="h-8 sm:h-9 w-auto object-contain shrink-0"
-            />
+            <ScoreBoxMark variant="light" className="h-6 sm:h-7 w-auto shrink-0" />
             <span className="font-display text-lg font-extrabold tracking-tight text-[#0b2341]">
               {siteDefaults.hubTitle || 'ScoreBox'}
             </span>
           </button>
 
-          {/* Zone 2: Clean Typography Nav Links */}
+          {/* Zone 2: Clean Typographic Nav Links */}
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
             <button
               type="button"
@@ -238,13 +305,6 @@ export const HomePage: React.FC = () => {
               className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0 py-1 hover:underline underline-offset-4"
             >
               Showcase
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToId('capabilities')}
-              className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0 py-1 hover:underline underline-offset-4"
-            >
-              Capabilities
             </button>
             <button
               type="button"
@@ -298,106 +358,126 @@ export const HomePage: React.FC = () => {
       <main className="flex-1">
         {/* Hero Section */}
         <section className="bg-white border-b border-slate-200">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-20">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-              <div className="lg:col-span-6 space-y-6">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-16">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
+              <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
                 <p className="text-xs font-semibold tracking-wider uppercase text-sky-700">
-                  Tournament Operations · Tiebreaker Engine · Live Spectator Links
+                  Tournament Operations · Tiebreaker Engine · Public Scoreboards
                 </p>
 
                 <h1
-                  className="font-display font-extrabold text-[#0b2341] tracking-tight leading-[1.08] max-w-xl"
-                  style={{ fontSize: 'clamp(2.25rem, 4vw, 3.45rem)', textWrap: 'balance' }}
+                  className="font-display font-extrabold text-[#0b2341] tracking-tight leading-[1.06] max-w-xl"
+                  style={{ fontSize: 'clamp(2.25rem, 4.1vw, 3.5rem)', textWrap: 'balance' }}
                 >
                   Run multi-court tournaments with live scores anyone can follow.
                 </h1>
 
                 <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl">
-                  Configure round-robin pools, re-pools, tiebreaker protocols, and elimination brackets in minutes. Court convenors enter scores on any phone while coaches, athletes, and families follow one public link.
+                  Configure pools, re-pools, tiebreaker rules, and elimination brackets in minutes. Co-convenors enter match scores from court-side phones while coaches and families follow one public link.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   <button
                     type="button"
                     onClick={() => openDesignPage({ section: 'create' })}
-                    className="px-6 py-3.5 text-sm font-bold text-white bg-[#0b2341] hover:bg-[#07172b] rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
+                    className="px-6 py-3.5 text-sm font-bold text-white bg-[#0b2341] hover:bg-[#07172b] rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
                   >
                     <span>Make Your Tournament</span>
                     <ArrowRight className="w-4 h-4 text-sky-400" />
                   </button>
 
-                  {isAuthenticated ? (
-                    <button
-                      type="button"
-                      onClick={() => openDesignPage({ section: 'dashboard' })}
-                      className="px-5 py-3.5 text-sm font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 tabular-nums"
-                    >
-                      <span>My Tournaments ({myTournaments.length})</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => scrollToId('showcase')}
-                      className="px-5 py-3.5 text-sm font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                    >
-                      Explore Sample Tournament
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => scrollToId('showcase')}
+                    className="px-5 py-3.5 text-sm font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    Inspect Sample Event
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => scrollToId('pricing')}
+                    className="px-3 py-2 text-sm font-semibold text-sky-700 hover:text-sky-900 underline underline-offset-4 whitespace-nowrap shrink-0"
+                  >
+                    See Pricing
+                  </button>
                 </div>
 
-                <div className="pt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
-                  <span>2 to 64 teams per event</span>
+                <div className="pt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                  <span>Free read-only setup preview before payment</span>
                   <span aria-hidden="true">·</span>
-                  <span>Zero spectator sign-in</span>
-                  <span aria-hidden="true">·</span>
-                  <span>Free read-only setup preview</span>
+                  <span>Card, Interac e-Transfer, or cheque</span>
                 </div>
               </div>
 
-              {/* Hero Feature Arena Photo */}
-              <div className="lg:col-span-6 space-y-3">
-                <EditorialPhoto
-                  src={heroArenaImg}
-                  alt="Championship indoor volleyball court with teams competing in front of packed bleachers and digital scoreboard during the Northwood Invitational tournament"
-                  aspectClass="aspect-[16/9]"
-                  fallbackTitle="Northwood Invitational 2026"
-                  fallbackSubtitle="16 Varsity Teams · 4 Championship Courts · Live Digital Standings"
-                >
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#07172b]/85 via-[#07172b]/20 to-transparent" />
-                  <div className="absolute bottom-0 inset-x-0 p-5 sm:p-6 text-white flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                    <div>
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
-                        Sample Event Showcase
-                      </div>
-                      <div className="font-display text-lg sm:text-xl font-bold mt-0.5">
-                        Northwood Invitational 2026
-                      </div>
-                      <div className="text-xs text-slate-200 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
-                        <span className="flex items-center gap-1 font-sans">
-                          <MapPin className="w-3.5 h-3.5 text-sky-300" />
-                          <span>Central Athletics Complex</span>
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>16 Teams</span>
-                        <span aria-hidden="true">·</span>
-                        <span>4 Courts</span>
-                      </div>
+              {/* Hero Feature Arena Photo (Equal Height Frame on Desktop) */}
+              <div className="lg:col-span-6 flex flex-col justify-between gap-2.5">
+                <div className="relative flex-1 min-h-[260px] lg:min-h-[380px] rounded-xl overflow-hidden bg-[#0b2341] border border-slate-200">
+                  <img
+                    src={heroArenaImg}
+                    alt="Championship indoor volleyball arena during the Northwood Invitational 2026 tournament"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#07172b]/85 via-[#07172b]/15 to-transparent" />
+                  <div className="absolute bottom-0 inset-x-0 p-5 sm:p-6 text-white">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
+                      Sample Showcase Event
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => scrollToId('showcase')}
-                      className="px-3.5 py-2 rounded-lg bg-white text-[#0b2341] hover:bg-slate-100 text-xs font-bold whitespace-nowrap shrink-0 self-start sm:self-end transition-colors"
-                    >
-                      View Live Sample
-                    </button>
+                    <div className="font-display text-lg sm:text-xl font-bold mt-0.5">
+                      Northwood Invitational 2026
+                    </div>
+                    <div className="text-xs text-slate-200 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
+                      <span className="flex items-center gap-1 font-sans">
+                        <MapPin className="w-3.5 h-3.5 text-sky-300" />
+                        <span>Central Athletics Complex</span>
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>16 Teams</span>
+                      <span aria-hidden="true">·</span>
+                      <span>4 Courts</span>
+                    </div>
                   </div>
-                </EditorialPhoto>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
-                  <span>Pictured: Sample 4-court varsity invitational hosted on ScoreBox</span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-0.5">
+                  <span>Pictured: 4-court varsity invitational running on ScoreBox</span>
                   <span className="font-mono tabular-nums text-slate-600">
-                    48 matches · Instant pool &amp; bracket sync
+                    48 matches · Automated tiebreakers
                   </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 4-Column Architectural Specification Strip */}
+          <div className="border-t border-slate-200 bg-slate-50/70">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+              <div className="py-4 pr-4 lg:py-5">
+                <div className="font-mono tabular-nums text-2xl font-extrabold text-[#0b2341]">8</div>
+                <div className="text-xs font-semibold text-slate-600 mt-0.5">
+                  Pool, Re-Pool &amp; Bracket Engines
+                </div>
+              </div>
+              <div className="py-4 sm:px-6 lg:py-5">
+                <div className="font-mono tabular-nums text-2xl font-extrabold text-[#0b2341]">
+                  2–64
+                </div>
+                <div className="text-xs font-semibold text-slate-600 mt-0.5">
+                  Teams Supported Per Tournament
+                </div>
+              </div>
+              <div className="py-4 pr-4 sm:px-6 lg:py-5">
+                <div className="font-mono tabular-nums text-2xl font-extrabold text-[#0b2341]">
+                  1–8
+                </div>
+                <div className="text-xs font-semibold text-slate-600 mt-0.5">
+                  Independent Courts &amp; Co-Convenors
+                </div>
+              </div>
+              <div className="py-4 sm:pl-6 lg:py-5">
+                <div className="font-mono tabular-nums text-2xl font-extrabold text-[#0b2341]">0</div>
+                <div className="text-xs font-semibold text-slate-600 mt-0.5">
+                  Spectator Accounts Required
                 </div>
               </div>
             </div>
@@ -405,25 +485,30 @@ export const HomePage: React.FC = () => {
         </section>
 
         {/* Showcase Section: Fake Tournament Photos + Interactive Sample Workspace */}
-        <section id="showcase" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-20 space-y-12">
-          <div className="max-w-2xl space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wider text-sky-700">
-              Inside Northwood Invitational 2026
-            </p>
-            <h2
-              className="font-display text-2xl sm:text-3xl font-extrabold text-[#0b2341] tracking-tight"
-              style={{ textWrap: 'balance' }}
-            >
-              Built for busy gym floors from first serve to medal presentation.
-            </h2>
-            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-              See how tournament convenors, coaches, and spectators experience an event running on ScoreBox across courtside scoring tables and mobile devices.
+        <section
+          id="showcase"
+          className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-20 space-y-12"
+        >
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="max-w-2xl space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-sky-700">
+                Inside Northwood Invitational 2026
+              </p>
+              <h2
+                className="font-display text-2xl sm:text-3xl font-extrabold text-[#0b2341] tracking-tight"
+                style={{ textWrap: 'balance' }}
+              >
+                Built for busy gym floors from first whistle to championship final.
+              </h2>
+            </div>
+            <p className="text-sm text-slate-600 max-w-sm">
+              Every team sees live pool math, gym court schedules, and Gold/Silver playoff advancement in real time.
             </p>
           </div>
 
-          {/* Three Photographic Tournament Moments (4:3 Editorial Frames) */}
+          {/* Three Photographic Tournament Moments (4:3 Frames) */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <article className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
+            <article className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
               <div className="p-3 pb-0">
                 <EditorialPhoto
                   src={courtsideTabletImg}
@@ -435,18 +520,18 @@ export const HomePage: React.FC = () => {
               </div>
               <div className="p-5 space-y-1.5 flex-1">
                 <div className="font-mono text-[11px] font-semibold text-sky-700">
-                  Court Table Score Entry
+                  01 · Court Table Score Entry
                 </div>
                 <h3 className="font-display text-base font-bold text-[#0b2341]">
-                  Enter scores courtside, resolve ties automatically
+                  Enter scores courtside, resolve ties instantly
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  Co-convenors record final set scores on any tablet or phone. Pool matrices, set ratios, and point ratios update everywhere in real time.
+                  Co-convenors record set scores on any tablet or phone. Pool records, set ratios, and point differentials recalculate automatically.
                 </p>
               </div>
             </article>
 
-            <article className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
+            <article className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
               <div className="p-3 pb-0">
                 <EditorialPhoto
                   src={teamHuddleImg}
@@ -458,18 +543,18 @@ export const HomePage: React.FC = () => {
               </div>
               <div className="p-5 space-y-1.5 flex-1">
                 <div className="font-mono text-[11px] font-semibold text-sky-700">
-                  Public Spectator URL
+                  02 · Public Spectator URL
                 </div>
                 <h3 className="font-display text-base font-bold text-[#0b2341]">
-                  One link for athletes, coaches, and families
+                  One shareable link for coaches &amp; families
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  Every tournament receives a dedicated spectator link (`/?t=...`). Parents see gym numbers, court times, and scores without creating an account.
+                  Share one dedicated event link with everyone. Spectators check upcoming gym assignments and match results with zero sign-in friction.
                 </p>
               </div>
             </article>
 
-            <article className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
+            <article className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
               <div className="p-3 pb-0">
                 <EditorialPhoto
                   src={trophyCourtImg}
@@ -481,28 +566,24 @@ export const HomePage: React.FC = () => {
               </div>
               <div className="p-5 space-y-1.5 flex-1">
                 <div className="font-mono text-[11px] font-semibold text-sky-700">
-                  Automated Playoff Seeding
+                  03 · Automated Playoff Seeding
                 </div>
                 <h3 className="font-display text-base font-bold text-[#0b2341]">
-                  Seed Gold &amp; Consolation brackets without paper math
+                  Seed Gold &amp; Silver brackets without paper math
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  Once final pool matches finish, bracket slots populate in order of your chosen tiebreakers with print-ready PDF results sheets.
+                  When pool play ends, playoff matchups populate straight from your configured tiebreakers alongside printable PDF bracket sheets.
                 </p>
               </div>
             </article>
           </div>
 
           {/* Interactive Sample Fake Tournament Browser Preview */}
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            {/* Sample Tournament Branded Bar */}
-            <div className="bg-[#0b2341] text-white px-5 py-4 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b-4 border-sky-400">
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            {/* Dark Navy Sample Header with White/Red ScoreBoxMark */}
+            <div className="bg-[#0b2341] text-white px-5 py-4 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800">
               <div className="flex items-center gap-3.5 min-w-0">
-                <img
-                  src="/assets/aistudio/image_af891be9.png"
-                  alt="ScoreBox logo"
-                  className="h-8 w-auto object-contain shrink-0"
-                />
+                <ScoreBoxMark variant="dark" className="h-7 w-auto shrink-0" />
                 <div className="min-w-0">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
                     Interactive Sample · Northwood Invitational 2026
@@ -513,17 +594,25 @@ export const HomePage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-200">
-                <span className="flex items-center gap-1.5 font-mono">
+              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-200 shrink-0">
+                <span className="hidden sm:flex items-center gap-1.5 font-mono text-slate-300">
                   <Share2 className="w-3.5 h-3.5 text-sky-300" />
-                  <span>scorebox/?t=northwood-invitational-2026</span>
+                  <span>?t=northwood-invitational-2026</span>
                 </span>
+                <button
+                  type="button"
+                  onClick={() => openDesignPage({ section: 'create' })}
+                  className="px-3.5 py-2 rounded-lg bg-white text-[#0b2341] hover:bg-slate-100 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Try Setup Preview</span>
+                </button>
               </div>
             </div>
 
-            {/* Interactive Tab Switcher */}
-            <div className="px-5 sm:px-6 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex rounded-lg bg-slate-200/70 p-1 gap-1">
+            {/* Clean Architectural Tab Bar */}
+            <div className="px-5 sm:px-6 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-6">
                 {(
                   [
                     { id: 'standings', label: 'Pool A Standings' },
@@ -535,10 +624,10 @@ export const HomePage: React.FC = () => {
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveSampleTab(tab.id)}
-                    className={`px-3.5 py-1.5 rounded-md text-xs font-bold transition-colors ${
+                    className={`py-3.5 text-xs sm:text-sm font-bold border-b-2 transition-colors whitespace-nowrap ${
                       activeSampleTab === tab.id
-                        ? 'bg-[#0b2341] text-white'
-                        : 'text-slate-700 hover:text-slate-950'
+                        ? 'border-[#0b2341] text-[#0b2341]'
+                        : 'border-transparent text-slate-500 hover:text-slate-900'
                     }`}
                   >
                     {tab.label}
@@ -546,8 +635,8 @@ export const HomePage: React.FC = () => {
                 ))}
               </div>
 
-              <span className="text-xs text-slate-500">
-                Sample data shown — click tabs to inspect live tournament views
+              <span className="text-xs text-slate-500 py-2">
+                Click tabs to inspect live standings, court schedules, and bracket advancement
               </span>
             </div>
 
@@ -569,7 +658,7 @@ export const HomePage: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                  <div className="overflow-x-auto border border-slate-200 rounded-lg">
                     <table className="w-full text-left border-collapse text-xs sm:text-sm">
                       <thead>
                         <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-xs font-semibold">
@@ -630,7 +719,7 @@ export const HomePage: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg overflow-hidden">
                     {SAMPLE_SCHEDULE_MATCHES.map((m) => (
                       <div
                         key={`${m.time}-${m.home}`}
@@ -692,7 +781,7 @@ export const HomePage: React.FC = () => {
                       ].map((g) => (
                         <div
                           key={g.id}
-                          className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/70 space-y-2 text-xs"
+                          className="border border-slate-200 rounded-lg p-3.5 bg-slate-50/70 space-y-2 text-xs"
                         >
                           <div className="font-mono text-[11px] text-slate-500">{g.id} · Final</div>
                           <div className="flex items-center justify-between font-bold text-[#0b2341]">
@@ -711,7 +800,7 @@ export const HomePage: React.FC = () => {
                       <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                         Semifinal
                       </div>
-                      <div className="border border-slate-200 rounded-xl p-4 bg-white space-y-2.5 text-xs">
+                      <div className="border border-slate-200 rounded-lg p-4 bg-white space-y-2.5 text-xs">
                         <div className="font-mono text-[11px] text-sky-700 font-semibold">
                           SF 1 · Court 1 · 4:30 PM
                         </div>
@@ -730,7 +819,7 @@ export const HomePage: React.FC = () => {
                       <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                         Gold Medal Final
                       </div>
-                      <div className="border border-[#0b2341]/30 rounded-xl p-4 bg-[#0b2341] text-white space-y-2.5 text-xs">
+                      <div className="border border-[#0b2341]/30 rounded-lg p-4 bg-[#0b2341] text-white space-y-2.5 text-xs">
                         <div className="font-mono text-[11px] text-sky-300 font-semibold flex items-center gap-1.5">
                           <Trophy className="w-3.5 h-3.5" />
                           <span>Championship Match · 7:00 PM</span>
@@ -752,7 +841,7 @@ export const HomePage: React.FC = () => {
           </div>
         </section>
 
-        {/* Asymmetric Capabilities & Formats Section */}
+        {/* Capabilities & Supported Competition Formats Section */}
         <section
           id="capabilities"
           className="bg-white border-y border-slate-200 py-16 lg:py-20"
@@ -777,22 +866,22 @@ export const HomePage: React.FC = () => {
                   {
                     num: '01.',
                     title: 'Custom Tiebreaker Rule Builder',
-                    desc: 'Select OFSAA / FIVB presets or customize match points, head-to-head mini-pools, set ratio, and point ratio steps.',
+                    desc: 'Choose OFSAA / FIVB presets or order match points, head-to-head mini-pools, set ratio, and point ratio steps.',
                   },
                   {
                     num: '02.',
                     title: 'Multi-Court Co-Convenor Scoring',
-                    desc: 'Add gym coordinators by email so four courts update the exact same tournament in Firestore simultaneously.',
+                    desc: 'Grant scoring access by email so four gym coordinators update one live scoreboard simultaneously.',
                   },
                   {
                     num: '03.',
-                    title: 'Custom Logo & Palette Branding',
-                    desc: 'Upload your tournament crest and match your school or association colors across headers, stands, and printed PDFs.',
+                    title: 'Tournament Logo & Color Branding',
+                    desc: 'Upload your tournament logo alongside the ScoreBox brand and apply your association palette across every screen.',
                   },
                   {
                     num: '04.',
-                    title: 'Free Setup Preview Before Payment',
-                    desc: 'Verify your entire schedule, pool layout, venues, and brackets in read-only mode before paying for your pass.',
+                    title: 'Free Setup Preview Before Paying',
+                    desc: 'Generate your entire schedule, pool assignments, venues, and bracket preview in read-only mode before paying for a pass.',
                   },
                 ].map((item) => (
                   <div key={item.num} className="py-4 space-y-1">
@@ -842,28 +931,172 @@ export const HomePage: React.FC = () => {
           </div>
         </section>
 
-        {/* Transparent Pricing Section */}
-        <section id="pricing" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-20 space-y-8">
+        {/* Upgraded Pricing & Interactive Cost Estimator Section */}
+        <section
+          id="pricing"
+          className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-20 space-y-8"
+        >
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div className="max-w-2xl space-y-2">
               <p className="text-xs font-semibold uppercase tracking-wider text-sky-700">
-                Simple Event &amp; League Pricing
+                Transparent Pricing &amp; Express Checkout
               </p>
               <h2
                 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0b2341] tracking-tight"
                 style={{ textWrap: 'balance' }}
               >
-                Host one standalone tournament or license your entire organization.
+                Host one standalone weekend or license your entire organization.
               </h2>
             </div>
             <p className="text-xs text-slate-500 max-w-xs">
-              Platform cloud hosting is included in every option. Preview your tournament layout before paying.
+              Preview any tournament layout free first. When ready to score live, select a plan below to jump straight to checkout.
             </p>
           </div>
 
+          {/* Interactive Plan & Cost Estimator */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+              <div className="lg:col-span-7 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Quick Cost Estimator
+                    </div>
+                    <div className="font-display text-base font-bold text-[#0b2341]">
+                      Estimate your cost and jump directly to checkout
+                    </div>
+                  </div>
+                </div>
+
+                {/* Volume Selector */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      { id: 'single', label: '1 Event' },
+                      { id: 'multi', label: '2–5 Events' },
+                      { id: 'league', label: 'League / 6+ Events' },
+                    ] as { id: EstimatorTierKey; label: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setEstimatorTier(opt.id);
+                        if (opt.id === 'multi' && estimatedEventCount < 2) {
+                          setEstimatedEventCount(3);
+                        } else if (opt.id === 'league' && estimatedEventCount < 6) {
+                          setEstimatedEventCount(8);
+                        }
+                      }}
+                      className={`px-3.5 py-2 rounded-lg text-xs font-bold border transition-colors ${
+                        estimatorTier === opt.id
+                          ? 'bg-[#0b2341] text-white border-[#0b2341]'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+
+                  {estimatorTier !== 'single' && (
+                    <div className="inline-flex items-center border border-slate-300 rounded-lg bg-white ml-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEstimatedEventCount((prev) =>
+                            Math.max(estimatorTier === 'league' ? 4 : 2, prev - 1)
+                          )
+                        }
+                        aria-label="Decrease tournament count"
+                        className="p-2 text-slate-600 hover:text-slate-950"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="px-2.5 text-xs font-mono tabular-nums font-bold text-[#0b2341]">
+                        {estimatedEventCount} events
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setEstimatedEventCount((prev) => Math.min(40, prev + 1))}
+                        aria-label="Increase tournament count"
+                        className="p-2 text-slate-600 hover:text-slate-950"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {estimatorTier !== 'league' && (
+                  <label className="inline-flex items-center gap-2.5 cursor-pointer text-xs sm:text-sm text-slate-700 select-none">
+                    <input
+                      type="checkbox"
+                      checked={hasOrgCode}
+                      onChange={(e) => setHasOrgCode(e.target.checked)}
+                      className="w-4 h-4 rounded border-slate-300 text-[#0b2341] focus:ring-sky-600"
+                    />
+                    <span>
+                      I have an organization licensing code (saves{' '}
+                      <strong className="font-mono tabular-nums text-[#0b2341]">
+                        {formatCurrencyCents(
+                          Math.max(0, individualFeeCents - perEventCodeFeeCents),
+                          billingConfig.currency
+                        )}
+                      </strong>{' '}
+                      per event)
+                    </span>
+                  </label>
+                )}
+              </div>
+
+              {/* Estimated Price Output + Express Checkout CTA */}
+              <div className="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-4">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-700">
+                    Recommended: {estimatorSummary.planLabel}
+                  </div>
+                  <div className="flex items-baseline gap-2 mt-1">
+                    <span className="font-mono tabular-nums text-3xl font-extrabold text-[#0b2341]">
+                      {formatCurrencyCents(estimatorSummary.totalCents, billingConfig.currency)}
+                    </span>
+                    <span className="text-xs text-slate-500">{estimatorSummary.unitNote}</span>
+                  </div>
+                  {estimatorSummary.savingsCents > 0 && (
+                    <div className="text-xs font-semibold text-emerald-700 mt-1 font-mono tabular-nums">
+                      Saves{' '}
+                      {formatCurrencyCents(estimatorSummary.savingsCents, billingConfig.currency)} vs
+                      standalone rate
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openDesignPage({ section: 'billing', plan: estimatorSummary.plan })
+                    }
+                    className="flex-1 py-2.5 px-4 rounded-lg bg-[#0b2341] hover:bg-[#07172b] text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                  >
+                    <span>Continue to Checkout</span>
+                    <ArrowRight className="w-3.5 h-3.5 text-sky-400" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openDesignPage({ section: 'create' })}
+                    className="py-2.5 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[#0b2341] text-xs font-semibold transition-colors whitespace-nowrap"
+                  >
+                    Preview Free
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 3-Card Pricing Tiers with Direct Plan Deep-Links */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {/* Option 1: Individual Pass */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between gap-5">
+            <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-5">
               <div className="space-y-3">
                 <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                   Standalone Event
@@ -878,7 +1111,7 @@ export const HomePage: React.FC = () => {
                   <span className="text-xs text-slate-500">/ tournament (no org license)</span>
                 </div>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  For independent schools, invitational hosts, or single-weekend tournaments without an annual league code.
+                  For independent schools or invitational hosts without an annual association license.
                 </p>
                 <ul className="space-y-2 pt-2 text-xs text-slate-700">
                   <li className="flex items-center gap-2">
@@ -895,102 +1128,164 @@ export const HomePage: React.FC = () => {
                   </li>
                 </ul>
               </div>
-              <button
-                type="button"
-                onClick={() => openDesignPage({ section: 'create' })}
-                className="w-full py-2.5 px-4 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[#0b2341] text-xs font-bold transition-colors"
-              >
-                Design &amp; Preview Free
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    openDesignPage({ section: 'billing', plan: 'individual_tournament' })
+                  }
+                  className="w-full py-2.5 px-4 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[#0b2341] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <span>Select Standalone Pass</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openDesignPage({ section: 'create' })}
+                  className="w-full py-1.5 text-[11px] font-semibold text-sky-700 hover:underline"
+                >
+                  Build &amp; Preview Setup Free First
+                </button>
+              </div>
             </div>
 
             {/* Option 2: Licensed / Code Rate */}
-            <div className="bg-white border-2 border-[#0b2341] rounded-2xl p-6 flex flex-col justify-between gap-5">
+            <div className="bg-white border-2 border-[#0b2341] rounded-xl p-6 flex flex-col justify-between gap-5">
               <div className="space-y-3">
-                <div className="text-xs font-semibold uppercase tracking-wider text-sky-700">
-                  Member Organizers
+                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-sky-700">
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Member Organizers</span>
                 </div>
                 <h3 className="font-display text-lg font-bold text-[#0b2341]">
                   Organization Licensing Code
                 </h3>
                 <div className="flex items-baseline gap-1.5">
                   <span className="font-mono tabular-nums text-3xl font-extrabold text-[#0b2341]">
-                    {formatCurrencyCents(billingConfig.defaultPerTournamentFeeCents, billingConfig.currency)}
+                    {formatCurrencyCents(perEventCodeFeeCents, billingConfig.currency)}
                   </span>
                   <span className="text-xs text-slate-500">/ tournament (with org/code)</span>
                 </div>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Lower per-event fee for organizers hosting under an active annual league license or association code.
+                  Reduced per-event rate for organizers hosting under an active association code.
                 </p>
                 <ul className="space-y-2 pt-2 text-xs text-slate-700">
                   <li className="flex items-center gap-2">
                     <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>Verify your organization code in Design Studio</span>
+                    <span>Verify your code &amp; pick 1–5 event credits</span>
                   </li>
                   <li className="flex items-center gap-2">
                     <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>Buy single or multi-event credit packs</span>
+                    <span>$0 per event when league holds All-Tournaments</span>
                   </li>
                   <li className="flex items-center gap-2">
                     <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>Custom logo, theme &amp; PDF reports included</span>
+                    <span>Custom logo, palette &amp; printable PDFs included</span>
                   </li>
                 </ul>
               </div>
-              <button
-                type="button"
-                onClick={() => openDesignPage({ section: 'create' })}
-                className="w-full py-2.5 px-4 rounded-xl bg-[#0b2341] hover:bg-[#07172b] text-white text-xs font-bold transition-colors"
-              >
-                Make Your Tournament
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => openDesignPage({ section: 'billing', plan: 'organizer_unlock' })}
+                  className="w-full py-2.5 px-4 rounded-lg bg-[#0b2341] hover:bg-[#07172b] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <span>Verify Code &amp; Unlock</span>
+                  <ArrowRight className="w-3.5 h-3.5 text-sky-400" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openDesignPage({ section: 'create' })}
+                  className="w-full py-1.5 text-[11px] font-semibold text-sky-700 hover:underline"
+                >
+                  Or Build &amp; Preview Setup Free
+                </button>
+              </div>
             </div>
 
             {/* Option 3: Annual Organization License */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between gap-5">
+            <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-5">
               <div className="space-y-3">
-                <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Leagues &amp; Associations
+                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span>Leagues &amp; Associations</span>
                 </div>
                 <h3 className="font-display text-lg font-bold text-[#0b2341]">
                   Annual Organization License
                 </h3>
                 <div className="flex items-baseline gap-1.5">
                   <span className="font-mono tabular-nums text-3xl font-extrabold text-[#0b2341]">
-                    {formatCurrencyCents(billingConfig.defaultAnnualFeeCents, billingConfig.currency)}
+                    {formatCurrencyCents(annualSoloFeeCents, billingConfig.currency)}
                   </span>
                   <span className="text-xs text-slate-500">/ year solo</span>
                 </div>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Issue organization codes to member schools or add{' '}
+                  License your league or add{' '}
                   <strong className="text-[#0b2341] font-mono tabular-nums">
-                    +{formatCurrencyCents(billingConfig.defaultAllAccessFeeCents, billingConfig.currency)}/yr
+                    +{formatCurrencyCents(allAccessAddonCents, billingConfig.currency)}/yr
                   </strong>{' '}
-                  All-Tournaments Access so every league tournament launches at $0.
+                  All-Tournaments Access ({formatCurrencyCents(annualAllAccessFeeCents, billingConfig.currency)} total) so every tournament launches at $0.
                 </p>
                 <ul className="space-y-2 pt-2 text-xs text-slate-700">
                   <li className="flex items-center gap-2">
                     <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>Solo or All-Tournaments unlimited tiers</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>Card checkout, Interac e-Transfer, or cheque</span>
+                    <span>Issue licensing codes to member convenors</span>
                   </li>
                   <li className="flex items-center gap-2">
                     <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span>Centralized league oversight &amp; event ledger</span>
                   </li>
+                  <li className="flex items-center gap-2">
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>Instant card or invoice/e-Transfer billing</span>
+                  </li>
                 </ul>
               </div>
-              <button
-                type="button"
-                onClick={() => openDesignPage({ section: 'billing' })}
-                className="w-full py-2.5 px-4 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[#0b2341] text-xs font-bold transition-colors"
-              >
-                Apply for Organization License
-              </button>
+              <div className="grid grid-cols-1 gap-2">
+                <button
+                  type="button"
+                  onClick={() => openDesignPage({ section: 'billing', plan: 'new_league_solo' })}
+                  className="w-full py-2.5 px-4 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[#0b2341] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <span>Annual Solo ({formatCurrencyCents(annualSoloFeeCents, billingConfig.currency)})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openDesignPage({ section: 'billing', plan: 'new_league_all_access' })
+                  }
+                  className="w-full py-2 px-4 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <span>
+                    All-Tournaments ({formatCurrencyCents(annualAllAccessFeeCents, billingConfig.currency)}/yr)
+                  </span>
+                </button>
+              </div>
             </div>
+          </div>
+
+          {/* Payment Convenience & Free Preview Bar */}
+          <div className="bg-slate-100/80 border border-slate-200 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <span className="flex items-center gap-1.5 font-semibold text-[#0b2341]">
+                <CreditCard className="w-4 h-4 text-sky-700" />
+                <span>
+                  {stripeEnabled
+                    ? 'Instant Online Card Checkout Enabled'
+                    : 'Guided e-Transfer & Invoice Checkout'}
+                </span>
+              </span>
+              <span className="flex items-center gap-1.5">
+                <Mail className="w-3.5 h-3.5 text-slate-500" />
+                <span>One-click Copy Email &amp; Reference Memo for Interac e-Transfer</span>
+              </span>
+              <span className="flex items-center gap-1.5">
+                <Eye className="w-3.5 h-3.5 text-slate-500" />
+                <span>Read-only setup preview before payment</span>
+              </span>
+            </div>
+            <span className="font-mono text-[11px] uppercase tracking-wider text-slate-500 shrink-0">
+              {billingConfig.currency} Pricing
+            </span>
           </div>
         </section>
 
@@ -1008,7 +1303,7 @@ export const HomePage: React.FC = () => {
                 Ready to build your tournament schedule?
               </h2>
               <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-                Configure teams, pools, courts, tiebreaker rules, and colors in the Design Studio. Preview the entire tournament in read-only mode before paying or launching live.
+                Configure teams, pools, courts, tiebreaker rules, and custom colors in the Design Studio. Preview the entire tournament in read-only mode before paying or launching live.
               </p>
             </div>
 
@@ -1040,11 +1335,7 @@ export const HomePage: React.FC = () => {
       <footer className="bg-white border-t border-slate-200 py-6 text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2 font-display font-extrabold text-[#0b2341]">
-            <img
-              src="/assets/aistudio/image_af891be9.png"
-              alt="ScoreBox logo"
-              className="h-6 w-auto object-contain shrink-0"
-            />
+            <ScoreBoxMark variant="light" className="h-5 w-auto shrink-0" />
             <span>{siteDefaults.hubTitle || 'ScoreBox'}</span>
           </div>
           <div className="flex flex-wrap items-center gap-4">

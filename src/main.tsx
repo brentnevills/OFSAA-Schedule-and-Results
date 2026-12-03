@@ -1,6 +1,7 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { ScoreBoxMark } from './components/ScoreBoxBrand';
 import './index.css';
 
 interface ErrorBoundaryProps {
@@ -39,11 +40,7 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
       return (
         <div className="min-h-screen bg-[#0b2341] text-white flex items-center justify-center p-4 font-sans">
           <div className="max-w-md w-full bg-white text-slate-800 rounded-2xl p-6 shadow-2xl border-t-4 border-sky-400 text-center">
-            <img
-              src="/assets/aistudio/image_af891be9.png"
-              alt="ScoreBox"
-              className="h-11 w-auto mx-auto mb-3 object-contain"
-            />
+            <ScoreBoxMark variant="light" className="h-10 w-auto mx-auto mb-3" />
             <h2 className="text-xl font-black text-[#0b2341] mb-2">
               ScoreBox
             </h2>

@@ -107,6 +107,11 @@ export interface ApprovedCreator {
 
 export type CreatorAccessMode = 'allowlist' | 'open';
 export type HomeViewMode = 'hub' | 'design' | 'site-admin';
+export type DesignPlanTarget =
+  | 'individual_tournament'
+  | 'organizer_unlock'
+  | 'new_league_solo'
+  | 'new_league_all_access';
 
 export const DEFAULT_BILLING_CONFIG: BillingConfigSettings = {
   defaultAnnualFeeCents: 25000,
@@ -192,6 +197,8 @@ interface TournamentContextType {
   homeView: HomeViewMode;
   designSectionTarget: 'create' | 'dashboard' | 'billing' | null;
   clearDesignSectionTarget: () => void;
+  designPlanTarget: DesignPlanTarget | null;
+  clearDesignPlanTarget: () => void;
   isPreviewMode: boolean;
   previewReturnToBilling: boolean;
   createStudioDraft: CreateStudioDraft | null;
@@ -200,7 +207,10 @@ interface TournamentContextType {
   exitTournamentPreview: (options?: { openBilling?: boolean }) => void;
   clearPreviewReturnToBilling: () => void;
   openTournament: (tournamentId: string) => void;
-  openDesignPage: (options?: { section?: 'create' | 'dashboard' | 'billing' }) => void;
+  openDesignPage: (options?: {
+    section?: 'create' | 'dashboard' | 'billing';
+    plan?: DesignPlanTarget;
+  }) => void;
   openSiteAdminSettings: () => void;
   goHome: () => void;
   getShareableUrl: (tournamentId?: string) => string;
@@ -954,6 +964,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [designSectionTarget, setDesignSectionTarget] = useState<
     'create' | 'dashboard' | 'billing' | null
   >(null);
+  const [designPlanTarget, setDesignPlanTarget] = useState<DesignPlanTarget | null>(null);
   const [previewTournament, setPreviewTournament] = useState<TournamentData | null>(null);
   const [createStudioDraft, setCreateStudioDraft] = useState<CreateStudioDraft | null>(null);
   const [previewReturnToBilling, setPreviewReturnToBilling] = useState<boolean>(false);
@@ -1042,12 +1053,15 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, []);
 
   const openDesignPage = useCallback(
-    (options?: { section?: 'create' | 'dashboard' | 'billing' }) => {
+    (options?: { section?: 'create' | 'dashboard' | 'billing'; plan?: DesignPlanTarget }) => {
       setPreviewTournament(null);
       setTournamentNotFound(false);
       setActiveTournamentId(null);
       setHomeView('design');
       setDesignSectionTarget(options?.section || null);
+      if (options?.plan) {
+        setDesignPlanTarget(options.plan);
+      }
       if (typeof window !== 'undefined') {
         const nextUrl = '/?view=design';
         if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
@@ -1063,6 +1077,10 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const clearDesignSectionTarget = useCallback(() => {
     setDesignSectionTarget(null);
+  }, []);
+
+  const clearDesignPlanTarget = useCallback(() => {
+    setDesignPlanTarget(null);
   }, []);
 
   const openSiteAdminSettings = useCallback(() => {
@@ -2590,51 +2608,31 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (consumePersonalCredit && latestCreatorRecord) {
         const prevCredits = Math.max(1, Math.round(latestCreatorRecord.tournamentCredits || 1));
         const prevCount = Math.max(0, Math.round(latestCreatorRecord.tournamentsCreatedCount || 0));
-        batch.set(
-          doc(db, 'tournament_creators', ownerEmailLower),
-          {
-            ...latestCreatorRecord,
-            tournamentCredits: prevCredits - 1,
-            tournamentsCreatedCount: prevCount + 1,
-            updatedAt: nowIso,
-          },
-          { merge: true }
-        );
+        batch.update(doc(db, 'tournament_creators', ownerEmailLower), {
+          tournamentCredits: prevCredits - 1,
+          tournamentsCreatedCount: prevCount + 1,
+          updatedAt: nowIso,
+        });
       }
 
       if (useLeague && useLeague.licenseStatus === 'active' && !callerIsSuperAdmin) {
         if (leagueCoversAll) {
-          batch.set(
-            doc(db, 'leagues', useLeague.id),
-            {
-              ...useLeague,
-              tournamentsCreatedCount: useLeague.tournamentsCreatedCount + 1,
-              updatedAt: nowIso,
-            },
-            { merge: true }
-          );
+          batch.update(doc(db, 'leagues', useLeague.id), {
+            tournamentsCreatedCount: useLeague.tournamentsCreatedCount + 1,
+            updatedAt: nowIso,
+          });
         } else if (consumeLeagueCredit) {
-          batch.set(
-            doc(db, 'leagues', useLeague.id),
-            {
-              ...useLeague,
-              tournamentCredits: Math.max(0, useLeague.tournamentCredits - 1),
-              tournamentsCreatedCount: useLeague.tournamentsCreatedCount + 1,
-              updatedAt: nowIso,
-            },
-            { merge: true }
-          );
+          batch.update(doc(db, 'leagues', useLeague.id), {
+            tournamentCredits: Math.max(0, useLeague.tournamentCredits - 1),
+            tournamentsCreatedCount: useLeague.tournamentsCreatedCount + 1,
+            updatedAt: nowIso,
+          });
         } else if (!consumePersonalCredit && useLeague.billingModel === 'invoice') {
-          batch.set(
-            doc(db, 'leagues', useLeague.id),
-            {
-              ...useLeague,
-              tournamentsCreatedCount: useLeague.tournamentsCreatedCount + 1,
-              unbilledFeesCents: useLeague.unbilledFeesCents + useLeague.perTournamentFeeCents,
-              updatedAt: nowIso,
-            },
-            { merge: true }
-          );
+          batch.update(doc(db, 'leagues', useLeague.id), {
+            tournamentsCreatedCount: useLeague.tournamentsCreatedCount + 1,
+            unbilledFeesCents: useLeague.unbilledFeesCents + useLeague.perTournamentFeeCents,
+            updatedAt: nowIso,
+          });
         }
       }
 
@@ -5098,6 +5096,8 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         homeView,
         designSectionTarget,
         clearDesignSectionTarget,
+        designPlanTarget,
+        clearDesignPlanTarget,
         isPreviewMode,
         previewReturnToBilling,
         createStudioDraft,

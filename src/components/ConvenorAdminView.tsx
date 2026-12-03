@@ -774,13 +774,13 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
               Customize branding, color palette, tournament format, rules, tiebreakers, schedules, and live scores.
             </p>
             {isCloudConnected ? (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 bg-emerald-950/60 border border-emerald-500/40 px-2 py-0.5 rounded-full">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 bg-emerald-950/60 border border-emerald-500/40 px-2 py-0.5 rounded-md">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                 <span>Live to all devices</span>
               </span>
             ) : cloudStatus === 'quota_exceeded' ? (
               <span
-                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300 bg-amber-950/70 border border-amber-500/50 px-2 py-0.5 rounded-full"
+                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300 bg-amber-950/70 border border-amber-500/50 px-2 py-0.5 rounded-md"
                 title={cloudError || 'Cloud daily read quota reached'}
               >
                 <span className="w-2 h-2 rounded-full bg-amber-400" />
@@ -788,14 +788,14 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
               </span>
             ) : cloudStatus === 'error' ? (
               <span
-                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-rose-300 bg-rose-950/70 border border-rose-500/50 px-2 py-0.5 rounded-full"
+                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-rose-300 bg-rose-950/70 border border-rose-500/50 px-2 py-0.5 rounded-md"
                 title={cloudError || 'Cloud connection error'}
               >
                 <span className="w-2 h-2 rounded-full bg-rose-400" />
                 <span>Cloud Connection Error</span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300 bg-amber-950/60 border border-amber-500/40 px-2 py-0.5 rounded-full">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300 bg-amber-950/60 border border-amber-500/40 px-2 py-0.5 rounded-md">
                 <span className="w-2 h-2 rounded-full bg-amber-400" />
                 <span>Connecting to cloud...</span>
               </span>

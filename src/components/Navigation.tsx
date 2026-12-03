@@ -24,8 +24,7 @@ interface NavigationProps {
 }
 
 export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab }) => {
-  const { tournament, isAdmin, isPreviewMode, exitTournamentPreview, goHome, siteDefaults } =
-    useTournament();
+  const { tournament, isAdmin, isPreviewMode } = useTournament();
   const formatMode =
     tournament.structureConfig?.formatMode ||
     (tournament.format === '20-team' || tournament.format === '16-team'
@@ -120,22 +119,6 @@ export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab 
             );
           })}
         </div>
-
-        <button
-          type="button"
-          onClick={() => (isPreviewMode ? exitTournamentPreview() : goHome())}
-          className="hidden lg:flex items-center gap-2 pl-4 border-l border-slate-200 shrink-0 hover:opacity-80 transition-opacity"
-          title={isPreviewMode ? 'Back to Create Studio' : 'Powered by ScoreBox'}
-        >
-          <img
-            src="/assets/aistudio/image_af891be9.png"
-            alt="ScoreBox logo"
-            className="h-5 w-auto object-contain shrink-0"
-          />
-          <span className="font-display text-xs font-extrabold tracking-tight text-[#0b2341]">
-            {siteDefaults.hubTitle || 'ScoreBox'}
-          </span>
-        </button>
       </div>
     </nav>
   );

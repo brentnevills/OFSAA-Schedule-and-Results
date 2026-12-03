@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTournament } from '../context/TournamentContext';
 
 interface TournamentLogoProps {
@@ -8,6 +8,11 @@ interface TournamentLogoProps {
 
 export const TournamentLogo: React.FC<TournamentLogoProps> = ({ size = 'md', className = '' }) => {
   const { tournament } = useTournament();
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [tournament.logoUrl]);
 
   const sizeClass =
     size === 'sm'
@@ -16,11 +21,19 @@ export const TournamentLogo: React.FC<TournamentLogoProps> = ({ size = 'md', cla
       ? 'w-14 h-14'
       : 'w-10 h-10 sm:w-12 sm:h-12';
 
-  if (tournament.logoUrl) {
+  const hasValidLogoUrl = Boolean(
+    tournament.logoUrl &&
+      !tournament.logoUrl.startsWith('cloud-logo://') &&
+      !imgError
+  );
+
+  if (hasValidLogoUrl) {
     return (
       <img
         src={tournament.logoUrl}
         alt={tournament.name}
+        referrerPolicy="no-referrer"
+        onError={() => setImgError(true)}
         className={`${sizeClass} object-contain shrink-0 rounded-xl bg-white/95 p-1 shadow-md ${className}`}
       />
     );

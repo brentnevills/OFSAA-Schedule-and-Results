@@ -327,7 +327,7 @@ service cloud.firestore {
              (!('leagueId' in data) || (data.leagueId is string && data.leagueId.size() <= 128)) &&
              data.leagueName is string && data.leagueName.size() > 0 && data.leagueName.size() <= 120 &&
              (!('licenseCode' in data) || (data.licenseCode is string && data.licenseCode.size() <= 64)) &&
-             data.requestType in ['organizer_unlock', 'new_league', 'annual_renewal', 'upgrade_all_access', 'credit_pack', 'invoice_payment'] &&
+             data.requestType in ['individual_tournament', 'organizer_unlock', 'new_league', 'annual_renewal', 'upgrade_all_access', 'credit_pack', 'invoice_payment'] &&
              (!('includesAllTournaments' in data) || data.includesAllTournaments is bool) &&
              data.creditsRequested is int && data.creditsRequested >= 0 && data.creditsRequested <= 10000 &&
              data.amountCents is int && data.amountCents >= 0 && data.amountCents <= 100000000 &&

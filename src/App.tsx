@@ -4,6 +4,7 @@ import { HomePage } from './components/HomePage';
 import { DesignPage } from './components/DesignPage';
 import { SiteAdminSettingsPage } from './components/SiteAdminSettingsPage';
 import { Header } from './components/Header';
+import { ScoreBoxMark } from './components/ScoreBoxBrand';
 import { Navigation, TabKey } from './components/Navigation';
 import { PoolStandingsView } from './components/PoolStandingsView';
 import { PlayoffsView } from './components/PlayoffsView';
@@ -49,6 +50,7 @@ function TournamentApp() {
   const [scoreModalMatch, setScoreModalMatch] = useState<Match | null>(null);
   const [editTeamId, setEditTeamId] = useState<string | null>(null);
   const [teamSaveToast, setTeamSaveToast] = useState<string | null>(null);
+  const [pendingAdminSwitch, setPendingAdminSwitch] = useState<boolean>(false);
 
   // Match highlight state when clicking from standings matrix
   const [highlightedMatchId, setHighlightedMatchId] = useState<string | null>(null);
@@ -77,8 +79,11 @@ function TournamentApp() {
   useEffect(() => {
     if (!isAdmin && activeTab === 'admin') {
       setActiveTab(isBracketOnly ? 'playoffs' : 'standings');
+    } else if (pendingAdminSwitch && isAdmin) {
+      setActiveTab('admin');
+      setPendingAdminSwitch(false);
     }
-  }, [isAdmin, activeTab, isBracketOnly]);
+  }, [isAdmin, activeTab, isBracketOnly, pendingAdminSwitch]);
 
   const handleNavigateToMatch = (match: Match) => {
     setHighlightedMatchId(match.id);
@@ -192,7 +197,7 @@ function TournamentApp() {
                 type="button"
                 onClick={() =>
                   exitTournamentPreview({
-                    openBilling: isAuthenticated && !canCreateTournament && !isSuperAdmin,
+                    openBilling: !canCreateTournament && !isSuperAdmin,
                   })
                 }
                 className="px-3.5 py-1.5 rounded-lg bg-[#0b2341] hover:bg-[#07172b] text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
@@ -274,11 +279,7 @@ function TournamentApp() {
               onClick={() => (isPreviewMode ? exitTournamentPreview() : goHome())}
               className="flex items-center gap-1.5 hover:opacity-85 transition-opacity"
             >
-              <img
-                src="/assets/aistudio/image_af891be9.png"
-                alt="ScoreBox logo"
-                className="h-5 w-auto object-contain shrink-0"
-              />
+              <ScoreBoxMark variant="light" className="h-4.5 w-auto shrink-0" />
               <span className="font-display font-extrabold text-[#0b2341]">
                 {siteDefaults.hubTitle || 'ScoreBox'}
               </span>
@@ -316,7 +317,7 @@ function TournamentApp() {
                   type="button"
                   onClick={() =>
                     exitTournamentPreview({
-                      openBilling: isAuthenticated && !canCreateTournament && !isSuperAdmin,
+                      openBilling: !canCreateTournament && !isSuperAdmin,
                     })
                   }
                   className="text-[#0b2341] hover:underline font-bold"
@@ -374,9 +375,16 @@ function TournamentApp() {
 
       <LoginModal
         isOpen={!isPreviewMode && isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
+        onClose={() => {
+          setIsLoginOpen(false);
+          setPendingAdminSwitch(false);
+        }}
         onSuccess={() => {
-          if (isAdmin) setActiveTab('admin');
+          if (isAdmin) {
+            setActiveTab('admin');
+          } else {
+            setPendingAdminSwitch(true);
+          }
         }}
       />
 
