@@ -120,7 +120,7 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
     setMatchMode(isRegulationMatchDecided ? 'final' : 'in_progress');
   }, [isRegulationMatchDecided, userPinnedMode, match?.id]);
 
-  if (!match || isPreviewMode) return null;
+  if (!match) return null;
 
   const handleChangeBestOf = (nextBestOf: 3 | 5) => {
     setBestOf(nextBestOf);

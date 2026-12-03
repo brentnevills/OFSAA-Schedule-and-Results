@@ -212,6 +212,7 @@ export const HomePage: React.FC = () => {
   const [estimatorTier, setEstimatorTier] = useState<EstimatorTierKey>('single');
   const [estimatedEventCount, setEstimatedEventCount] = useState<number>(3);
   const [hasOrgCode, setHasOrgCode] = useState<boolean>(false);
+  const [orgTierChoice, setOrgTierChoice] = useState<'solo' | 'all_access'>('all_access');
 
   const scrollToId = (id: string) => {
     const el = document.getElementById(id);
@@ -404,7 +405,7 @@ export const HomePage: React.FC = () => {
                 </div>
 
                 <div className="pt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
-                  <span>Free read-only setup preview before payment</span>
+                  <span>Full interactive preview &amp; draft saving before payment</span>
                   <span aria-hidden="true">·</span>
                   <span>Card, Interac e-Transfer, or cheque</span>
                 </div>
@@ -605,7 +606,7 @@ export const HomePage: React.FC = () => {
                   className="px-3.5 py-2 rounded-lg bg-white text-[#0b2341] hover:bg-slate-100 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                 >
                   <Eye className="w-3.5 h-3.5" />
-                  <span>Try Setup Preview</span>
+                  <span>Open Interactive Preview</span>
                 </button>
               </div>
             </div>
@@ -880,8 +881,8 @@ export const HomePage: React.FC = () => {
                   },
                   {
                     num: '04.',
-                    title: 'Free Setup Preview Before Paying',
-                    desc: 'Generate your entire schedule, pool assignments, venues, and bracket preview in read-only mode before paying for a pass.',
+                    title: 'Full Interactive Preview & Draft Save',
+                    desc: 'Add teams, upload logos, edit courts, test live match scoring, and save drafts locally before paying — then upload live in one click.',
                   },
                 ].map((item) => (
                   <div key={item.num} className="py-4 space-y-1">
@@ -948,8 +949,8 @@ export const HomePage: React.FC = () => {
                 Host one standalone weekend or license your entire organization.
               </h2>
             </div>
-            <p className="text-xs text-slate-500 max-w-xs">
-              Preview any tournament layout free first. When ready to score live, select a plan below to jump straight to checkout.
+            <p className="text-xs text-slate-500 max-w-sm">
+              Build, edit, and save your full tournament draft free first. When ready to publish live, pay below and upload your saved draft in one click.
             </p>
           </div>
 
@@ -1086,25 +1087,28 @@ export const HomePage: React.FC = () => {
                     onClick={() => openDesignPage({ section: 'create' })}
                     className="py-2.5 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[#0b2341] text-xs font-semibold transition-colors whitespace-nowrap"
                   >
-                    Preview Free
+                    Preview &amp; Save Draft
                   </button>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* 3-Card Pricing Tiers with Direct Plan Deep-Links */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {/* Structured 3-Tier Plan Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
             {/* Option 1: Individual Pass */}
-            <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-5">
-              <div className="space-y-3">
-                <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Standalone Event
+            <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-6">
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    Standalone Event
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-500">Pay Per Event</span>
                 </div>
                 <h3 className="font-display text-lg font-bold text-[#0b2341]">
                   Individual Tournament Pass
                 </h3>
-                <div className="flex items-baseline gap-1.5">
+                <div className="pb-3 border-b border-slate-100 flex items-baseline gap-1.5">
                   <span className="font-mono tabular-nums text-3xl font-extrabold text-[#0b2341]">
                     {formatCurrencyCents(individualFeeCents, billingConfig.currency)}
                   </span>
@@ -1113,7 +1117,7 @@ export const HomePage: React.FC = () => {
                 <p className="text-sm text-slate-600 leading-relaxed">
                   For independent schools or invitational hosts without an annual association license.
                 </p>
-                <ul className="space-y-2 pt-2 text-xs text-slate-700">
+                <ul className="space-y-2 pt-1 text-xs text-slate-700">
                   <li className="flex items-center gap-2">
                     <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span>All 8 formats (2 to 64 teams)</span>
@@ -1126,9 +1130,13 @@ export const HomePage: React.FC = () => {
                     <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span>Multi-convenor court score entry</span>
                   </li>
+                  <li className="flex items-center gap-2">
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>Upload saved preview draft live anytime</span>
+                  </li>
                 </ul>
               </div>
-              <div className="space-y-2">
+              <div className="space-y-2.5 pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() =>
@@ -1142,48 +1150,64 @@ export const HomePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => openDesignPage({ section: 'create' })}
-                  className="w-full py-1.5 text-[11px] font-semibold text-sky-700 hover:underline"
+                  className="w-full py-1 text-[11px] font-semibold text-sky-700 hover:underline"
                 >
-                  Build &amp; Preview Setup Free First
+                  Build &amp; save preview draft first
                 </button>
               </div>
             </div>
 
-            {/* Option 2: Licensed / Code Rate */}
-            <div className="bg-white border-2 border-[#0b2341] rounded-xl p-6 flex flex-col justify-between gap-5">
-              <div className="space-y-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-sky-700">
-                  <KeyRound className="w-3.5 h-3.5" />
-                  <span>Member Organizers</span>
+            {/* Option 2: Licensed / Code Rate (Primary Highlighted) */}
+            <div className="bg-white border-2 border-[#0b2341] rounded-xl p-6 flex flex-col justify-between gap-6">
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-sky-700">
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>Member Organizers</span>
+                  </span>
+                  {individualFeeCents > perEventCodeFeeCents && (
+                    <span className="text-[11px] font-mono tabular-nums font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                      Save{' '}
+                      {formatCurrencyCents(
+                        individualFeeCents - perEventCodeFeeCents,
+                        billingConfig.currency
+                      )}
+                      /event
+                    </span>
+                  )}
                 </div>
                 <h3 className="font-display text-lg font-bold text-[#0b2341]">
                   Organization Licensing Code
                 </h3>
-                <div className="flex items-baseline gap-1.5">
+                <div className="pb-3 border-b border-slate-100 flex items-baseline gap-1.5">
                   <span className="font-mono tabular-nums text-3xl font-extrabold text-[#0b2341]">
                     {formatCurrencyCents(perEventCodeFeeCents, billingConfig.currency)}
                   </span>
-                  <span className="text-xs text-slate-500">/ tournament (with org/code)</span>
+                  <span className="text-xs text-slate-500">/ tournament (with org code)</span>
                 </div>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Reduced per-event rate for organizers hosting under an active association code.
+                  Reduced member rate for tournament convenors using an active association code.
                 </p>
-                <ul className="space-y-2 pt-2 text-xs text-slate-700">
+                <ul className="space-y-2 pt-1 text-xs text-slate-700">
                   <li className="flex items-center gap-2">
                     <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span>Verify your code &amp; pick 1–5 event credits</span>
                   </li>
                   <li className="flex items-center gap-2">
                     <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>$0 per event when league holds All-Tournaments</span>
+                    <span>$0 per event under All-Tournaments orgs</span>
                   </li>
                   <li className="flex items-center gap-2">
                     <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>Custom logo, palette &amp; printable PDFs included</span>
+                    <span>Custom logo, palette &amp; printable PDFs</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>One-click upload from saved preview draft</span>
                   </li>
                 </ul>
               </div>
-              <div className="space-y-2">
+              <div className="space-y-2.5 pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => openDesignPage({ section: 'billing', plan: 'organizer_unlock' })}
@@ -1195,40 +1219,93 @@ export const HomePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => openDesignPage({ section: 'create' })}
-                  className="w-full py-1.5 text-[11px] font-semibold text-sky-700 hover:underline"
+                  className="w-full py-1 text-[11px] font-semibold text-sky-700 hover:underline"
                 >
-                  Or Build &amp; Preview Setup Free
+                  Or build &amp; save preview draft first
                 </button>
               </div>
             </div>
 
-            {/* Option 3: Annual Organization License */}
-            <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-5">
-              <div className="space-y-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  <Building2 className="w-3.5 h-3.5" />
-                  <span>Leagues &amp; Associations</span>
+            {/* Option 3: Annual Organization License with Single Toggle + Single CTA */}
+            <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-6">
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>Leagues &amp; Associations</span>
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-500">Annual</span>
                 </div>
                 <h3 className="font-display text-lg font-bold text-[#0b2341]">
                   Annual Organization License
                 </h3>
-                <div className="flex items-baseline gap-1.5">
-                  <span className="font-mono tabular-nums text-3xl font-extrabold text-[#0b2341]">
-                    {formatCurrencyCents(annualSoloFeeCents, billingConfig.currency)}
-                  </span>
-                  <span className="text-xs text-slate-500">/ year solo</span>
+
+                {/* Crisp Solo vs All-Tournaments Switcher */}
+                <div
+                  role="tablist"
+                  aria-label="Annual organization plan tier"
+                  className="grid grid-cols-2 p-1 rounded-lg bg-slate-100 border border-slate-200"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={orgTierChoice === 'solo'}
+                    onClick={() => setOrgTierChoice('solo')}
+                    className={`py-1.5 px-2.5 rounded-md text-xs font-bold transition-colors ${
+                      orgTierChoice === 'solo'
+                        ? 'bg-white text-[#0b2341] border border-slate-200'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Solo License
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={orgTierChoice === 'all_access'}
+                    onClick={() => setOrgTierChoice('all_access')}
+                    className={`py-1.5 px-2.5 rounded-md text-xs font-bold transition-colors ${
+                      orgTierChoice === 'all_access'
+                        ? 'bg-[#0b2341] text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    All-Tournaments
+                  </button>
                 </div>
+
+                <div className="pb-3 border-b border-slate-100 flex items-baseline gap-1.5">
+                  <span className="font-mono tabular-nums text-3xl font-extrabold text-[#0b2341]">
+                    {formatCurrencyCents(
+                      orgTierChoice === 'all_access' ? annualAllAccessFeeCents : annualSoloFeeCents,
+                      billingConfig.currency
+                    )}
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    {orgTierChoice === 'all_access'
+                      ? '/ year (All-Tournaments included)'
+                      : '/ year solo'}
+                  </span>
+                </div>
+
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  License your league or add{' '}
-                  <strong className="text-[#0b2341] font-mono tabular-nums">
-                    +{formatCurrencyCents(allAccessAddonCents, billingConfig.currency)}/yr
-                  </strong>{' '}
-                  All-Tournaments Access ({formatCurrencyCents(annualAllAccessFeeCents, billingConfig.currency)} total) so every tournament launches at $0.
+                  {orgTierChoice === 'all_access'
+                    ? `Includes the ${formatCurrencyCents(allAccessAddonCents, billingConfig.currency)}/yr All-Tournaments add-on so every member tournament launches at $0.`
+                    : `Issue licensing codes so member convenors launch tournaments at ${formatCurrencyCents(perEventCodeFeeCents, billingConfig.currency)} per event.`}
                 </p>
-                <ul className="space-y-2 pt-2 text-xs text-slate-700">
+
+                <ul className="space-y-2 pt-1 text-xs text-slate-700">
                   <li className="flex items-center gap-2">
                     <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span>Issue licensing codes to member convenors</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>
+                      {orgTierChoice === 'all_access'
+                        ? 'Unlimited $0 member tournament creation all year'
+                        : `Member tournaments billed at ${formatCurrencyCents(perEventCodeFeeCents, billingConfig.currency)} each`}
+                    </span>
                   </li>
                   <li className="flex items-center gap-2">
                     <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
@@ -1240,30 +1317,123 @@ export const HomePage: React.FC = () => {
                   </li>
                 </ul>
               </div>
-              <div className="grid grid-cols-1 gap-2">
+
+              <div className="space-y-2.5 pt-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => openDesignPage({ section: 'billing', plan: 'new_league_solo' })}
+                  onClick={() =>
+                    openDesignPage({
+                      section: 'billing',
+                      plan:
+                        orgTierChoice === 'all_access'
+                          ? 'new_league_all_access'
+                          : 'new_league_solo',
+                    })
+                  }
                   className="w-full py-2.5 px-4 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[#0b2341] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
                 >
-                  <span>Annual Solo ({formatCurrencyCents(annualSoloFeeCents, billingConfig.currency)})</span>
+                  <span>
+                    {orgTierChoice === 'all_access'
+                      ? 'Select All-Tournaments License'
+                      : 'Select Solo Org License'}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
                   onClick={() =>
-                    openDesignPage({ section: 'billing', plan: 'new_league_all_access' })
+                    setOrgTierChoice((prev) => (prev === 'all_access' ? 'solo' : 'all_access'))
                   }
-                  className="w-full py-2 px-4 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                  className="w-full py-1 text-[11px] font-semibold text-slate-600 hover:text-[#0b2341]"
                 >
-                  <span>
-                    All-Tournaments ({formatCurrencyCents(annualAllAccessFeeCents, billingConfig.currency)}/yr)
-                  </span>
+                  {orgTierChoice === 'all_access'
+                    ? `Compare Solo Org (${formatCurrencyCents(annualSoloFeeCents, billingConfig.currency)}/yr)`
+                    : `Upgrade to All-Tournaments (+${formatCurrencyCents(allAccessAddonCents, billingConfig.currency)}/yr)`}
                 </button>
               </div>
             </div>
           </div>
 
-          {/* Payment Convenience & Free Preview Bar */}
+          {/* Crisp Side-by-Side Rate Comparison Table */}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="font-display text-sm font-bold text-[#0b2341]">
+                Plan &amp; Fee Comparison
+              </div>
+              <div className="text-xs font-mono text-slate-500">
+                All amounts in {billingConfig.currency}
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500 text-xs font-semibold">
+                    <th className="py-3 px-5">Plan</th>
+                    <th className="py-3 px-4 text-right">Annual Fee</th>
+                    <th className="py-3 px-4 text-right">Per-Tournament</th>
+                    <th className="py-3 px-4">Best For</th>
+                    <th className="py-3 px-5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {[
+                    {
+                      name: 'Individual Tournament Pass',
+                      annual: '—',
+                      perEvent: formatCurrencyCents(individualFeeCents, billingConfig.currency),
+                      bestFor: 'Single school invitational without an association code',
+                      plan: 'individual_tournament' as DesignPlanTarget,
+                    },
+                    {
+                      name: 'Organization Code Rate',
+                      annual: 'Covered by Org',
+                      perEvent: formatCurrencyCents(perEventCodeFeeCents, billingConfig.currency),
+                      bestFor: 'Member convenors hosting under a licensed league',
+                      plan: 'organizer_unlock' as DesignPlanTarget,
+                    },
+                    {
+                      name: 'Annual Organization (Solo)',
+                      annual: `${formatCurrencyCents(annualSoloFeeCents, billingConfig.currency)}/yr`,
+                      perEvent: formatCurrencyCents(perEventCodeFeeCents, billingConfig.currency),
+                      bestFor: 'Leagues issuing member codes with pay-per-event hosts',
+                      plan: 'new_league_solo' as DesignPlanTarget,
+                    },
+                    {
+                      name: 'Annual Org + All-Tournaments',
+                      annual: `${formatCurrencyCents(annualAllAccessFeeCents, billingConfig.currency)}/yr`,
+                      perEvent: formatCurrencyCents(0, billingConfig.currency),
+                      bestFor: 'Multi-division associations running 6+ tournaments a season',
+                      plan: 'new_league_all_access' as DesignPlanTarget,
+                    },
+                  ].map((row) => (
+                    <tr key={row.name} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-5 font-semibold text-[#0b2341] whitespace-nowrap">
+                        {row.name}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        {row.annual}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums font-bold text-[#0b2341] whitespace-nowrap">
+                        {row.perEvent}
+                      </td>
+                      <td className="py-3 px-4 text-slate-600">{row.bestFor}</td>
+                      <td className="py-3 px-5 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => openDesignPage({ section: 'billing', plan: row.plan })}
+                          className="text-xs font-bold text-sky-700 hover:text-[#0b2341] hover:underline"
+                        >
+                          Select
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Payment Convenience & Full Preview Bar */}
           <div className="bg-slate-100/80 border border-slate-200 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
               <span className="flex items-center gap-1.5 font-semibold text-[#0b2341]">
@@ -1280,7 +1450,7 @@ export const HomePage: React.FC = () => {
               </span>
               <span className="flex items-center gap-1.5">
                 <Eye className="w-3.5 h-3.5 text-slate-500" />
-                <span>Read-only setup preview before payment</span>
+                <span>Full interactive preview &amp; local draft save before payment</span>
               </span>
             </div>
             <span className="font-mono text-[11px] uppercase tracking-wider text-slate-500 shrink-0">
@@ -1303,7 +1473,7 @@ export const HomePage: React.FC = () => {
                 Ready to build your tournament schedule?
               </h2>
               <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-                Configure teams, pools, courts, tiebreaker rules, and custom colors in the Design Studio. Preview the entire tournament in read-only mode before paying or launching live.
+                Configure teams, pools, courts, tiebreaker rules, and custom colors in the Design Studio. Edit everything and save your draft in Interactive Preview before paying, then upload live in one click.
               </p>
             </div>
 

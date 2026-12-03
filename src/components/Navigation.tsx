@@ -51,7 +51,7 @@ export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab 
 
   tabs.push({
     key: 'schedule',
-    label: isPreviewMode ? 'Schedule (Setup)' : 'Schedule & Scores',
+    label: 'Schedule & Scores',
     icon: <CalendarDays className="w-4 h-4" />,
   });
 
@@ -82,10 +82,10 @@ export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab 
     icon: <FileText className="w-4 h-4" />,
   });
 
-  if (isAdmin && !isPreviewMode) {
+  if (isAdmin) {
     tabs.push({
       key: 'admin',
-      label: 'Convenor Studio',
+      label: isPreviewMode ? 'Convenor Studio (Preview)' : 'Convenor Studio',
       icon: <SlidersHorizontal className="w-4 h-4 text-t-accent" />,
     });
   }

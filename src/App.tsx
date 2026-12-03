@@ -19,16 +19,23 @@ import { AdminTeamModal } from './components/AdminTeamModal';
 import { ExportResultsModal } from './components/ExportResultsModal';
 import { ShareModal } from './components/ShareModal';
 import { Match, PoolId } from './types/tournament';
-import { ShieldCheck, Lock, CheckCircle2, Home, Trophy, Eye, ArrowLeft } from 'lucide-react';
+import { ShieldCheck, Lock, CheckCircle2, Home, Trophy, Eye, ArrowLeft, UploadCloud, Save, SlidersHorizontal } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { extractSaveErrorMessage } from './context/TournamentContext';
 
 function TournamentApp() {
   const {
     activeTournamentId,
     homeView,
     isPreviewMode,
+    activePreviewDraftId,
+    previewLastSavedAt,
+    saveCurrentPreviewDraft,
+    uploadPreviewDraft,
     exitTournamentPreview,
+    openTournament,
     isAuthenticated,
+    loginWithGoogle,
     canCreateTournament,
     siteDefaults,
     goHome,
@@ -41,6 +48,8 @@ function TournamentApp() {
   } = useTournament();
 
   const [activeTab, setActiveTab] = useState<TabKey>('standings');
+  const [isUploadingDraft, setIsUploadingDraft] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   // Modals state
   const [isLoginOpen, setIsLoginOpen] = useState<boolean>(false);
@@ -174,37 +183,105 @@ function TournamentApp() {
       />
 
       {isPreviewMode && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-950">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="bg-sky-50 border-b border-sky-200 text-slate-900">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="flex items-start sm:items-center gap-2.5 text-xs">
-              <Eye className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
+              <Eye className="w-4 h-4 text-sky-700 shrink-0 mt-0.5 sm:mt-0" />
               <div>
-                <span className="font-bold">Setup Preview Mode (Read-Only):</span>{' '}
-                <span>
-                  Review your tournament structure, schedule slots, pools, brackets, theme, and rules. Score entry is disabled until you purchase access and launch.
+                <span className="font-bold text-[#0b2341]">
+                  Interactive Preview Sandbox (Full Editing Enabled)
+                </span>{' '}
+                <span className="text-slate-600">
+                  Add teams, upload logos, edit courts/schedules, and enter test scores. Every edit auto-saves locally
+                  {previewLastSavedAt
+                    ? ` (${new Date(previewLastSavedAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })})`
+                    : ''}
+                  {' '}so you can pay and upload live anytime.
                 </span>
+                {uploadError && (
+                  <div className="mt-1 text-rose-700 font-semibold">{uploadError}</div>
+                )}
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {activeTab !== 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('admin')}
+                  className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-xs font-bold text-[#0b2341] flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-sky-700" />
+                  <span>Convenor Studio</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  saveCurrentPreviewDraft();
+                  setTeamSaveToast('Preview tournament draft saved locally on this device.');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-xs font-bold text-[#0b2341] flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                <Save className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Save Draft</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => exitTournamentPreview()}
-                className="px-3 py-1.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-xs font-bold text-amber-950 transition-colors"
+                className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap"
               >
-                Edit Setup
+                Back to Studio
               </button>
-              <button
-                type="button"
-                onClick={() =>
-                  exitTournamentPreview({
-                    openBilling: !canCreateTournament && !isSuperAdmin,
-                  })
-                }
-                className="px-3.5 py-1.5 rounded-lg bg-[#0b2341] hover:bg-[#07172b] text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
-              >
-                <ArrowLeft className="w-3.5 h-3.5 text-sky-400" />
-                <span>Back to Setup &amp; Pay</span>
-              </button>
+
+              {isAuthenticated && (canCreateTournament || isSuperAdmin) ? (
+                <button
+                  type="button"
+                  disabled={isUploadingDraft}
+                  onClick={async () => {
+                    setUploadError(null);
+                    setIsUploadingDraft(true);
+                    try {
+                      const created = await uploadPreviewDraft(activePreviewDraftId || undefined);
+                      openTournament(created.id);
+                    } catch (err) {
+                      setUploadError(extractSaveErrorMessage(err));
+                    } finally {
+                      setIsUploadingDraft(false);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#0b2341] hover:bg-[#07172b] disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <UploadCloud className="w-3.5 h-3.5 text-sky-400" />
+                  <span>{isUploadingDraft ? 'Uploading Live...' : 'Upload Tournament Live'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    saveCurrentPreviewDraft();
+                    if (!isAuthenticated) {
+                      const ok = await loginWithGoogle();
+                      if (!ok) {
+                        exitTournamentPreview({ openBilling: true });
+                        return;
+                      }
+                    }
+                    exitTournamentPreview({
+                      openBilling: true,
+                    });
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#0b2341] hover:bg-[#07172b] text-white text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Save &amp; Pay to Upload</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -213,12 +290,8 @@ function TournamentApp() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         {activeTab === 'standings' && (
           <PoolStandingsView
-            onOpenScoreModal={(m) => {
-              if (!isPreviewMode) setScoreModalMatch(m);
-            }}
-            onOpenTeamModal={(tId) => {
-              if (!isPreviewMode) setEditTeamId(tId);
-            }}
+            onOpenScoreModal={(m) => setScoreModalMatch(m)}
+            onOpenTeamModal={(tId) => setEditTeamId(tId)}
             onViewTiebreakerRules={() => setActiveTab('tiebreakers')}
             onNavigateToMatch={handleNavigateToMatch}
             onOpenExport={() => setIsExportOpen(true)}
@@ -227,9 +300,7 @@ function TournamentApp() {
 
         {activeTab === 'schedule' && (
           <ScheduleView
-            onOpenScoreModal={(m) => {
-              if (!isPreviewMode) setScoreModalMatch(m);
-            }}
+            onOpenScoreModal={(m) => setScoreModalMatch(m)}
             onOpenLogin={() => {
               if (!isPreviewMode) setIsLoginOpen(true);
             }}
@@ -242,9 +313,7 @@ function TournamentApp() {
 
         {activeTab === 'playoffs' && (
           <PlayoffsView
-            onOpenScoreModal={(m) => {
-              if (!isPreviewMode) setScoreModalMatch(m);
-            }}
+            onOpenScoreModal={(m) => setScoreModalMatch(m)}
             onOpenLogin={() => {
               if (!isPreviewMode) setIsLoginOpen(true);
             }}
@@ -253,16 +322,12 @@ function TournamentApp() {
         )}
 
         {activeTab === 'seeding' && (
-          <SeedingTableView
-            onOpenTeamModal={(tId) => {
-              if (!isPreviewMode) setEditTeamId(tId);
-            }}
-          />
+          <SeedingTableView onOpenTeamModal={(tId) => setEditTeamId(tId)} />
         )}
 
         {activeTab === 'tiebreakers' && <TiebreakerRulesView />}
 
-        {activeTab === 'admin' && !isPreviewMode && (
+        {activeTab === 'admin' && (
           <ConvenorAdminView
             onOpenScoreModal={(m) => setScoreModalMatch(m)}
             onOpenTeamModal={(tId) => setEditTeamId(tId)}
@@ -300,9 +365,9 @@ function TournamentApp() {
           <div className="flex flex-wrap items-center justify-center gap-3 text-slate-500 text-[11px]">
             {isPreviewMode ? (
               <>
-                <span className="text-amber-800 font-semibold flex items-center gap-1">
-                  <Lock className="w-3 h-3 text-amber-700" />
-                  <span>Score Input Disabled in Preview</span>
+                <span className="text-sky-800 font-semibold flex items-center gap-1">
+                  <Save className="w-3 h-3 text-sky-700" />
+                  <span>Preview Draft · Auto-Saved Locally</span>
                 </span>
                 <span>·</span>
                 <button
@@ -315,14 +380,15 @@ function TournamentApp() {
                 <span>·</span>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    saveCurrentPreviewDraft();
                     exitTournamentPreview({
                       openBilling: !canCreateTournament && !isSuperAdmin,
-                    })
-                  }
+                    });
+                  }}
                   className="text-[#0b2341] hover:underline font-bold"
                 >
-                  Back to Setup &amp; Pay
+                  {canCreateTournament || isSuperAdmin ? 'Upload Tournament Live' : 'Pay & Upload Draft'}
                 </button>
               </>
             ) : (
@@ -399,13 +465,13 @@ function TournamentApp() {
       />
 
       <AdminScoreModal
-        match={isPreviewMode ? null : scoreModalMatch}
+        match={scoreModalMatch}
         onClose={() => setScoreModalMatch(null)}
         onSaved={(msg) => setTeamSaveToast(msg)}
       />
 
       <AdminTeamModal
-        teamId={isPreviewMode ? null : editTeamId}
+        teamId={editTeamId}
         onClose={() => setEditTeamId(null)}
         onSaved={(msg) => setTeamSaveToast(msg)}
       />

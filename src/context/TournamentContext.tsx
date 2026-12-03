@@ -192,6 +192,14 @@ export interface CreateStudioDraft {
   logoUrl: string;
 }
 
+export interface SavedPreviewDraft {
+  draftId: string;
+  name: string;
+  updatedAt: string;
+  tournament: TournamentData;
+  studioDraft?: CreateStudioDraft | null;
+}
+
 interface TournamentContextType {
   activeTournamentId: string | null;
   homeView: HomeViewMode;
@@ -201,9 +209,16 @@ interface TournamentContextType {
   clearDesignPlanTarget: () => void;
   isPreviewMode: boolean;
   previewReturnToBilling: boolean;
+  savedPreviewDrafts: SavedPreviewDraft[];
+  activePreviewDraftId: string | null;
+  previewLastSavedAt: string | null;
   createStudioDraft: CreateStudioDraft | null;
   setCreateStudioDraft: (draft: CreateStudioDraft | null) => void;
   enterTournamentPreview: (input: CreateTournamentInput, draft?: CreateStudioDraft) => void;
+  saveCurrentPreviewDraft: () => SavedPreviewDraft | null;
+  resumePreviewDraft: (draftId: string) => boolean;
+  deletePreviewDraft: (draftId: string) => void;
+  uploadPreviewDraft: (draftId?: string) => Promise<TournamentData>;
   exitTournamentPreview: (options?: { openBilling?: boolean }) => void;
   clearPreviewReturnToBilling: () => void;
   openTournament: (tournamentId: string) => void;
@@ -460,6 +475,8 @@ const TournamentContext = createContext<TournamentContextType | null>(null);
 
 const STORAGE_KEY_PREFIX = 'tournament_hub_doc_v1_';
 const LOCAL_MY_INDEX_PREFIX = 'tournament_hub_my_list_v1_';
+const PREVIEW_DRAFTS_STORAGE_KEY = 'scorebox_preview_drafts_v1';
+const ACTIVE_PREVIEW_DRAFT_KEY = 'scorebox_active_preview_draft_id_v1';
 const LOGOS_CACHE_KEY = 'tournament_cloud_logos_v2';
 const LEGACY_LOGOS_CACHE_KEY = 'ofsaa_cloud_logos_v1';
 const LEGACY_TOURNAMENT_DOC_ID = 'ofsaa_boys_aaa_2026';
@@ -468,6 +485,47 @@ const TOURNAMENT_BRAND_LOGO_ID = 'tournament_brand_logo';
 const EMAIL_REGEX = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
 const CLOUD_LOGO_PREFIX = 'cloud-logo://';
 const TOURNAMENT_ID_REGEX = /^[a-zA-Z0-9_-]{1,100}$/;
+
+function readPreviewDrafts(): SavedPreviewDraft[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(PREVIEW_DRAFTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (d: any) =>
+          d &&
+          typeof d === 'object' &&
+          typeof d.draftId === 'string' &&
+          d.tournament &&
+          Array.isArray(d.tournament.teams) &&
+          Array.isArray(d.tournament.matches)
+      )
+      .slice(0, 12);
+  } catch {
+    return [];
+  }
+}
+
+function writePreviewDrafts(drafts: SavedPreviewDraft[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(PREVIEW_DRAFTS_STORAGE_KEY, JSON.stringify(drafts.slice(0, 12)));
+  } catch {}
+}
+
+function writeActivePreviewDraftId(draftId: string | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (draftId) {
+      localStorage.setItem(ACTIVE_PREVIEW_DRAFT_KEY, draftId);
+    } else {
+      localStorage.removeItem(ACTIVE_PREVIEW_DRAFT_KEY);
+    }
+  } catch {}
+}
 
 const VALID_FORMATS: TournamentFormat[] = [
   'pool_then_bracket',
@@ -965,10 +1023,31 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     'create' | 'dashboard' | 'billing' | null
   >(null);
   const [designPlanTarget, setDesignPlanTarget] = useState<DesignPlanTarget | null>(null);
+  const [savedPreviewDrafts, setSavedPreviewDrafts] = useState<SavedPreviewDraft[]>(() =>
+    readPreviewDrafts()
+  );
+  const [activePreviewDraftId, setActivePreviewDraftId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      return localStorage.getItem(ACTIVE_PREVIEW_DRAFT_KEY);
+    } catch {
+      return null;
+    }
+  });
   const [previewTournament, setPreviewTournament] = useState<TournamentData | null>(null);
   const [createStudioDraft, setCreateStudioDraft] = useState<CreateStudioDraft | null>(null);
   const [previewReturnToBilling, setPreviewReturnToBilling] = useState<boolean>(false);
+  const [previewLastSavedAt, setPreviewLastSavedAt] = useState<string | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
+
+  const savedPreviewDraftsRef = useRef<SavedPreviewDraft[]>(savedPreviewDrafts);
+  savedPreviewDraftsRef.current = savedPreviewDrafts;
+  const activePreviewDraftIdRef = useRef<string | null>(activePreviewDraftId);
+  activePreviewDraftIdRef.current = activePreviewDraftId;
+  const previewTournamentRef = useRef<TournamentData | null>(previewTournament);
+  previewTournamentRef.current = previewTournament;
+  const createStudioDraftRef = useRef<CreateStudioDraft | null>(createStudioDraft);
+  createStudioDraftRef.current = createStudioDraft;
 
   // My Tournaments Dashboard & Site Admin Oversight State
   const [ownedTournaments, setOwnedTournaments] = useState<TournamentSummary[]>([]);
@@ -1097,6 +1176,45 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, []);
 
+  const upsertPreviewDraft = useCallback(
+    (
+      draftTournament: TournamentData,
+      preferredDraftId?: string | null,
+      studioDraftOverride?: CreateStudioDraft | null
+    ): SavedPreviewDraft => {
+      const nowIso = new Date().toISOString();
+      const draftId =
+        preferredDraftId ||
+        activePreviewDraftIdRef.current ||
+        `draft-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const entry: SavedPreviewDraft = {
+        draftId,
+        name: draftTournament.name || 'Untitled Tournament Draft',
+        updatedAt: nowIso,
+        tournament: {
+          ...draftTournament,
+          id: 'setup-preview',
+          lastUpdated: nowIso,
+        },
+        studioDraft:
+          studioDraftOverride !== undefined ? studioDraftOverride : createStudioDraftRef.current,
+      };
+      const next = [entry, ...savedPreviewDraftsRef.current.filter((d) => d.draftId !== draftId)].slice(
+        0,
+        12
+      );
+      savedPreviewDraftsRef.current = next;
+      setSavedPreviewDrafts(next);
+      writePreviewDrafts(next);
+      activePreviewDraftIdRef.current = draftId;
+      setActivePreviewDraftId(draftId);
+      writeActivePreviewDraftId(draftId);
+      setPreviewLastSavedAt(nowIso);
+      return entry;
+    },
+    []
+  );
+
   const enterTournamentPreview = useCallback(
     (input: CreateTournamentInput, draft?: CreateStudioDraft) => {
       if (draft) {
@@ -1130,29 +1248,79 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       );
       built.id = 'setup-preview';
       built.logoUrl = (input.logoUrl || '').trim();
+      const newDraftId = `draft-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       setTournamentNotFound(false);
       setHomeView('design');
       setPreviewTournament(built);
+      upsertPreviewDraft(built, newDraftId, draft);
       if (typeof window !== 'undefined') {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     },
-    []
+    [upsertPreviewDraft]
   );
 
-  const exitTournamentPreview = useCallback((options?: { openBilling?: boolean }) => {
-    setPreviewTournament(null);
-    if (options?.openBilling) {
-      setPreviewReturnToBilling(true);
+  const saveCurrentPreviewDraft = useCallback((): SavedPreviewDraft | null => {
+    const active = previewTournamentRef.current;
+    if (!active) return null;
+    return upsertPreviewDraft(active, activePreviewDraftIdRef.current);
+  }, [upsertPreviewDraft]);
+
+  const resumePreviewDraft = useCallback((draftId: string): boolean => {
+    const found = savedPreviewDraftsRef.current.find((d) => d.draftId === draftId);
+    if (!found) return false;
+    const restored = sanitizeTournamentData(found.tournament, 'setup-preview');
+    restored.id = 'setup-preview';
+    if (found.studioDraft) {
+      setCreateStudioDraft(found.studioDraft);
     }
+    setTournamentNotFound(false);
+    setActiveTournamentId(null);
     setHomeView('design');
+    activePreviewDraftIdRef.current = found.draftId;
+    setActivePreviewDraftId(found.draftId);
+    writeActivePreviewDraftId(found.draftId);
+    setPreviewTournament(restored);
+    setPreviewLastSavedAt(found.updatedAt);
     if (typeof window !== 'undefined') {
-      const nextUrl = '/?view=design';
-      if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
-        window.history.pushState({ view: 'design' }, '', nextUrl);
-      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    return true;
+  }, []);
+
+  const deletePreviewDraft = useCallback((draftId: string) => {
+    const next = savedPreviewDraftsRef.current.filter((d) => d.draftId !== draftId);
+    savedPreviewDraftsRef.current = next;
+    setSavedPreviewDrafts(next);
+    writePreviewDrafts(next);
+    if (activePreviewDraftIdRef.current === draftId) {
+      activePreviewDraftIdRef.current = null;
+      setActivePreviewDraftId(null);
+      writeActivePreviewDraftId(null);
+      setPreviewTournament(null);
+      setPreviewLastSavedAt(null);
     }
   }, []);
+
+  const exitTournamentPreview = useCallback(
+    (options?: { openBilling?: boolean }) => {
+      if (previewTournamentRef.current) {
+        upsertPreviewDraft(previewTournamentRef.current, activePreviewDraftIdRef.current);
+      }
+      setPreviewTournament(null);
+      if (options?.openBilling) {
+        setPreviewReturnToBilling(true);
+      }
+      setHomeView('design');
+      if (typeof window !== 'undefined') {
+        const nextUrl = '/?view=design';
+        if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+          window.history.pushState({ view: 'design' }, '', nextUrl);
+        }
+      }
+    },
+    [upsertPreviewDraft]
+  );
 
   const clearPreviewReturnToBilling = useCallback(() => {
     setPreviewReturnToBilling(false);
@@ -1255,8 +1423,8 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     isLegacyDelegatedConvenor,
   ]);
 
-  const isAdmin = isPreviewMode ? false : isOwnerOfCurrent || isCollaboratorOfCurrent;
-  const isPrimaryAdmin = isPreviewMode ? false : isOwnerOfCurrent;
+  const isAdmin = isPreviewMode ? true : isOwnerOfCurrent || isCollaboratorOfCurrent;
+  const isPrimaryAdmin = isPreviewMode ? true : isOwnerOfCurrent;
   const isSuperAdmin = isAuthenticated && MAIN_SITE_ADMIN_EMAILS.includes(userEmailLower);
 
   const myLeague = useMemo<LeagueOrganization | null>(() => {
@@ -2110,12 +2278,18 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   }, [activeTournamentId]);
 
-  // Save changes to Firestore and local cache (never in Setup Preview Mode)
+  // Save changes to Firestore and local cache, OR to local preview draft when in Preview Mode
   const saveTournament = async (
     newTournament: TournamentData,
     options?: { allowLogoClearForTeamIds?: string[]; allowBrandLogoClear?: boolean }
   ) => {
     if (isPreviewModeRef.current) {
+      const sanitizedPreview = sanitizeTournamentData(newTournament, 'setup-preview');
+      sanitizedPreview.id = 'setup-preview';
+      sanitizedPreview.lastUpdated = new Date().toISOString();
+      sanitizedPreview.isSkeletonMode = sanitizedPreview.teams.every((t) => !t.isQualified);
+      setPreviewTournament(sanitizedPreview);
+      upsertPreviewDraft(sanitizedPreview, activePreviewDraftIdRef.current);
       return;
     }
     const targetId = newTournament.id || activeTournamentId;
@@ -2348,19 +2522,22 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch {}
   };
 
-  // Create a brand new multi-tenant tournament owned by the signed-in Firebase user
-  const createTournament = async (input: CreateTournamentInput): Promise<TournamentData> => {
+  // Shared helper to persist either a freshly designed tournament OR an edited local preview draft
+  const persistNewTournamentToCloud = async (
+    sourceTournament: TournamentData,
+    options?: { consumeDraftId?: string | null }
+  ): Promise<TournamentData> => {
     const currentUser = auth.currentUser;
     if (!currentUser || !currentUser.emailVerified || !currentUser.email) {
-      throw new Error('Please sign in with Google before creating a tournament.');
+      throw new Error('Please sign in with Google before uploading or creating a tournament.');
     }
 
-    const newId = generateTournamentSlugId(input.name || 'tournament');
+    const newId = generateTournamentSlugId(sourceTournament.name || 'tournament');
     const nowIso = new Date().toISOString();
     const versionStamp = String(Date.now());
     const ownerEmailLower = currentUser.email.toLowerCase();
 
-    // Enforce creator access control, organizer credits, & league licensing before generating/saving
+    // Enforce creator access control, organizer credits, & league licensing before uploading
     const callerIsSuperAdmin = MAIN_SITE_ADMIN_EMAILS.includes(ownerEmailLower);
     let resolvedCreatorLeagueId = myCreatorRecord?.leagueId || myLeague?.id || '';
     let activeLeagueForBilling: LeagueOrganization | null = myLeague;
@@ -2422,10 +2599,13 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         if (enforceLic && !hasPersonalCredits && !hasUnlimited && !leagueValidAndAllAccess) {
           if (!activeLeagueForBilling) {
             throw new Error(
-              `You have 0 tournament credits remaining. Enter your licensing code & pay the organizer fee (${formatCurrencyCents(
+              `You have 0 tournament credits remaining. Purchase an Individual Pass (${formatCurrencyCents(
+                billingConfig.defaultIndividualTournamentFeeCents,
+                billingConfig.currency
+              )}) or enter a licensing code (${formatCurrencyCents(
                 billingConfig.defaultPerTournamentFeeCents,
                 billingConfig.currency
-              )}) to unlock tournament creation.`
+              )}) to upload.`
             );
           }
           if (activeLeagueForBilling.licenseStatus !== 'active') {
@@ -2459,48 +2639,49 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     }
 
-    const overrides: Partial<TournamentData> = {
-      id: newId,
-      name: input.name.trim() || '2026 Championship Tournament',
-      subtitle: input.subtitle?.trim() || 'Live Schedule, Standings & Brackets',
-      classification: input.classification?.trim() || 'Varsity',
-      gender: input.gender?.trim() || 'Open',
-      year: input.year || new Date().getFullYear(),
-      dates: input.dates?.trim() || 'Tournament Dates TBD',
-      location: input.location?.trim() || 'Host City',
-      mainVenue: input.mainVenue?.trim() || 'Main Athletics Complex',
-      venues:
-        input.venues && input.venues.length > 0 ? input.venues : [...DEFAULT_VENUES],
-      theme: sanitizeTheme(input.theme || DEFAULT_TOURNAMENT_THEME),
-      dayLabels: sanitizeDayLabels(input.dayLabels),
-      tiebreakConfig: sanitizeTiebreakConfig(input.tiebreakConfig || DEFAULT_TIEBREAK_CONFIG),
-      rulesContent: sanitizeRulesContent(input.rulesContent || DEFAULT_RULES_CONTENT),
-      logoUrl: '',
-      ownerUid: currentUser.uid,
-      ownerEmail: ownerEmailLower,
-      collaboratorEmails: [],
-      createdAt: nowIso,
-      lastUpdated: nowIso,
-    };
+    const rawBrandLogoUrl = (sourceTournament.logoUrl || '').trim();
+    const pendingTeamDataLogos: { teamId: string; seed: number; dataUrl: string }[] = [];
+    const teamsWithoutInlineData = (sourceTournament.teams || []).map((t) => {
+      const trimmedLogo = (t.logoUrl || '').trim();
+      if (trimmedLogo.startsWith('data:image/')) {
+        pendingTeamDataLogos.push({ teamId: t.id, seed: t.seed, dataUrl: trimmedLogo });
+        return { ...t, logoUrl: '' };
+      }
+      return { ...t, logoUrl: trimmedLogo };
+    });
 
-    const generated: TournamentData = input.populateSampleTeams
-      ? createDemoTournament(input.structureConfig.formatMode, input.structureConfig, overrides)
-      : createTournamentFromConfig(
-          input.structureConfig,
-          { ...overrides, isSkeletonMode: true },
-          undefined,
-          false
-        );
-
-    generated.id = newId;
-    generated.ownerUid = currentUser.uid;
-    generated.ownerEmail = ownerEmailLower;
-    generated.collaboratorEmails = [];
-    generated.createdAt = nowIso;
-    generated.lastUpdated = nowIso;
+    const sanitizedBase = sanitizeTournamentData(
+      {
+        ...sourceTournament,
+        id: newId,
+        logoUrl: rawBrandLogoUrl.startsWith('data:image/') ? '' : rawBrandLogoUrl,
+        teams: teamsWithoutInlineData,
+        ownerUid: currentUser.uid,
+        ownerEmail: ownerEmailLower,
+        collaboratorEmails: [],
+        createdAt: nowIso,
+        lastUpdated: nowIso,
+      },
+      newId
+    );
+    sanitizedBase.id = newId;
+    sanitizedBase.ownerUid = currentUser.uid;
+    sanitizedBase.ownerEmail = ownerEmailLower;
+    sanitizedBase.collaboratorEmails = [];
+    sanitizedBase.createdAt = nowIso;
+    sanitizedBase.lastUpdated = nowIso;
 
     // Step 1: Atomically create the tournament, log the fee entry, and consume 1 credit / update league balance
-    const initialClean = JSON.parse(JSON.stringify(generated));
+    const initialClean = JSON.parse(JSON.stringify(sanitizedBase));
+    const initialSerialized = JSON.stringify(initialClean);
+    const initialBytes =
+      typeof Blob !== 'undefined' ? new Blob([initialSerialized]).size : initialSerialized.length;
+    if (initialBytes > 920_000) {
+      throw new Error(
+        `Tournament draft is ${Math.round(initialBytes / 1024)} KB, exceeding the 920 KB cloud limit.`
+      );
+    }
+
     const ledgerId = `tfee_${newId}_${Date.now().toString(36)}`.slice(0, 120);
     const useLeague = activeLeagueForBilling;
     const todayForLeague = nowIso.slice(0, 10);
@@ -2538,9 +2719,9 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             leagueId: 'site_admin',
             leagueName: 'Main Site Admin',
             entryType: 'tournament_fee',
-            description: `Tournament created by Site Admin: ${generated.name}`.slice(0, 240),
+            description: `Tournament created by Site Admin: ${sanitizedBase.name}`.slice(0, 240),
             tournamentId: newId,
-            tournamentName: generated.name.slice(0, 200),
+            tournamentName: sanitizedBase.name.slice(0, 200),
             creatorEmail: ownerEmailLower,
             amountCents: 0,
             currency: billingConfig.currency,
@@ -2554,12 +2735,12 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             leagueId: useLeague.id,
             leagueName: useLeague.name,
             entryType: 'tournament_fee',
-            description: `Tournament covered (${useLeague.shortCode} All-Tournaments Access): ${generated.name}`.slice(
+            description: `Tournament covered (${useLeague.shortCode} All-Tournaments Access): ${sanitizedBase.name}`.slice(
               0,
               240
             ),
             tournamentId: newId,
-            tournamentName: generated.name.slice(0, 200),
+            tournamentName: sanitizedBase.name.slice(0, 200),
             creatorEmail: ownerEmailLower,
             amountCents: 0,
             currency: billingConfig.currency,
@@ -2573,9 +2754,9 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             leagueId: 'approved_organizer',
             leagueName: latestCreatorRecord.label || 'Approved Organizer',
             entryType: 'tournament_fee',
-            description: `Tournament created (Unlimited Pass): ${generated.name}`.slice(0, 240),
+            description: `Tournament created (Unlimited Pass): ${sanitizedBase.name}`.slice(0, 240),
             tournamentId: newId,
-            tournamentName: generated.name.slice(0, 200),
+            tournamentName: sanitizedBase.name.slice(0, 200),
             creatorEmail: ownerEmailLower,
             amountCents: 0,
             currency: billingConfig.currency,
@@ -2588,9 +2769,9 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             leagueId: useLeague ? useLeague.id : 'independent',
             leagueName: useLeague ? useLeague.name : 'Independent Organizer',
             entryType: 'tournament_fee',
-            description: `Per-tournament fee: ${generated.name}`.slice(0, 240),
+            description: `Per-tournament fee: ${sanitizedBase.name}`.slice(0, 240),
             tournamentId: newId,
-            tournamentName: generated.name.slice(0, 200),
+            tournamentName: sanitizedBase.name.slice(0, 200),
             creatorEmail: ownerEmailLower,
             amountCents: feeCents,
             ...(consumePersonalCredit || consumeLeagueCredit ? { creditsDelta: -1 } : {}),
@@ -2641,61 +2822,189 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       handleFirestoreError(err, OperationType.CREATE, `tournaments/${newId}`);
     }
 
-    let finalLogoUrl = (input.logoUrl || '').trim();
-    const hydratedLogo = finalLogoUrl;
+    // Step 2: Upload brand logo & any custom team data:image logos into /team_logos and patch pointers
+    let finalBrandLogoUrl = sanitizedBase.logoUrl || '';
+    let hydratedBrandLogo = rawBrandLogoUrl;
+    const nextCloudLogos: Record<string, { url: string; version: string }> = {
+      ...cloudLogosRef.current,
+    };
+    const teamPointerMap = new Map<string, string>();
+    const teamHydratedMap = new Map<string, string>();
+    const logoUploads: Promise<void>[] = [];
 
-    // Step 2: If custom uploaded logo exists, save under /team_logos/{newId}__brand and update pointer
-    if (finalLogoUrl.startsWith('data:image/')) {
-      const compactBrand = await shrinkLegacyLogoIfNeeded(finalLogoUrl, 320_000);
-      const brandDocId = sanitizeLogoDocId(newId, 'brand', false);
-      try {
-        await setDoc(doc(db, 'team_logos', brandDocId), {
-          teamId: 'brand',
-          tournamentId: newId,
-          logoUrl: compactBrand,
-          updatedAt: nowIso,
-        });
-        const pointer = `${CLOUD_LOGO_PREFIX}${brandDocId}?v=${versionStamp}`;
-        finalLogoUrl = pointer;
-        generated.logoUrl = pointer;
-        await setDoc(
-          doc(db, 'tournaments', newId),
-          JSON.parse(JSON.stringify({ ...generated, logoUrl: pointer }))
-        );
-        const nextLogos = {
-          ...cloudLogosRef.current,
-          [brandDocId]: { url: compactBrand, version: versionStamp },
-        };
-        cloudLogosRef.current = nextLogos;
-        setCloudLogos(nextLogos);
-        writeCachedCloudLogos(nextLogos);
-      } catch (err) {
-        console.warn('Could not store uploaded brand logo on creation:', err);
-      }
-    } else if (finalLogoUrl) {
-      generated.logoUrl = finalLogoUrl;
-      await setDoc(
-        doc(db, 'tournaments', newId),
-        JSON.parse(JSON.stringify({ ...generated, logoUrl: finalLogoUrl }))
-      ).catch(() => {});
+    if (rawBrandLogoUrl.startsWith('data:image/')) {
+      logoUploads.push(
+        (async () => {
+          const compactBrand = await shrinkLegacyLogoIfNeeded(rawBrandLogoUrl, 320_000);
+          if (compactBrand.length > 440_000) return;
+          const brandDocId = sanitizeLogoDocId(newId, 'brand', false);
+          await setDoc(doc(db, 'team_logos', brandDocId), {
+            teamId: 'brand',
+            tournamentId: newId,
+            logoUrl: compactBrand,
+            updatedAt: nowIso,
+          });
+          const pointer = `${CLOUD_LOGO_PREFIX}${brandDocId}?v=${versionStamp}`;
+          finalBrandLogoUrl = pointer;
+          hydratedBrandLogo = compactBrand;
+          nextCloudLogos[brandDocId] = { url: compactBrand, version: versionStamp };
+        })().catch((err) => {
+          console.warn('Could not store uploaded brand logo on creation:', err);
+        })
+      );
     }
 
-    writeCachedTournament(newId, generated);
+    for (const item of pendingTeamDataLogos) {
+      logoUploads.push(
+        (async () => {
+          const compactTeamUrl = await shrinkLegacyLogoIfNeeded(item.dataUrl, 320_000);
+          if (compactTeamUrl.length > 440_000) return;
+          const teamDocId = sanitizeLogoDocId(newId, item.teamId || `seed_${item.seed}`, false);
+          await setDoc(doc(db, 'team_logos', teamDocId), {
+            teamId: (item.teamId || `seed_${item.seed}`).slice(0, 100),
+            tournamentId: newId,
+            logoUrl: compactTeamUrl,
+            updatedAt: nowIso,
+          });
+          const pointer = `${CLOUD_LOGO_PREFIX}${teamDocId}?v=${versionStamp}`;
+          teamPointerMap.set(item.teamId, pointer);
+          teamHydratedMap.set(item.teamId, compactTeamUrl);
+          nextCloudLogos[teamDocId] = { url: compactTeamUrl, version: versionStamp };
+        })().catch((err) => {
+          console.warn(`Could not store uploaded team logo for ${item.teamId}:`, err);
+        })
+      );
+    }
+
+    if (logoUploads.length > 0) {
+      await Promise.all(logoUploads);
+    }
+
+    const finalTeamsWithPointers = sanitizedBase.teams.map((t) => {
+      const ptr = teamPointerMap.get(t.id);
+      return ptr ? { ...t, logoUrl: ptr } : t;
+    });
+
+    const finalCloudRecord: TournamentData = {
+      ...sanitizedBase,
+      logoUrl: finalBrandLogoUrl,
+      teams: finalTeamsWithPointers,
+    };
+
+    if (finalBrandLogoUrl !== sanitizedBase.logoUrl || teamPointerMap.size > 0) {
+      await setDoc(doc(db, 'tournaments', newId), JSON.parse(JSON.stringify(finalCloudRecord))).catch(
+        (err) => {
+          console.warn('Could not patch uploaded logo pointers:', err);
+        }
+      );
+    }
+
+    cloudLogosRef.current = nextCloudLogos;
+    setCloudLogos(nextCloudLogos);
+    writeCachedCloudLogos(nextCloudLogos);
+
+    const hydratedTeams = sanitizedBase.teams.map((t) => {
+      const dataUrl = teamHydratedMap.get(t.id);
+      return dataUrl ? { ...t, logoUrl: dataUrl } : t;
+    });
+    const finalHydrated: TournamentData = {
+      ...finalCloudRecord,
+      logoUrl: hydratedBrandLogo || finalBrandLogoUrl,
+      teams: hydratedTeams,
+    };
+
+    writeCachedTournament(newId, finalCloudRecord);
     const prevCache = readLocalSummaryCache(currentUser.uid);
-    const summary = toTournamentSummary({ ...generated, logoUrl: hydratedLogo || finalLogoUrl });
+    const summary = toTournamentSummary(finalHydrated);
     writeLocalSummaryCache(currentUser.uid, [summary, ...prevCache.filter((x) => x.id !== newId)]);
 
     try {
       await fetch(`/api/tournaments/${encodeURIComponent(newId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(generated),
+        body: JSON.stringify(finalCloudRecord),
       });
     } catch {}
 
-    setRawTournament({ ...generated, logoUrl: hydratedLogo || finalLogoUrl });
+    setRawTournament(finalCloudRecord);
     setOwnedTournaments((prev) => [summary, ...prev.filter((x) => x.id !== newId)]);
-    return generated;
+
+    if (options?.consumeDraftId) {
+      const remaining = savedPreviewDraftsRef.current.filter(
+        (d) => d.draftId !== options.consumeDraftId
+      );
+      savedPreviewDraftsRef.current = remaining;
+      setSavedPreviewDrafts(remaining);
+      writePreviewDrafts(remaining);
+      if (activePreviewDraftIdRef.current === options.consumeDraftId) {
+        activePreviewDraftIdRef.current = null;
+        setActivePreviewDraftId(null);
+        writeActivePreviewDraftId(null);
+      }
+    }
+    setPreviewTournament(null);
+
+    return finalCloudRecord;
+  };
+
+  // Create a brand new multi-tenant tournament owned by the signed-in Firebase user
+  const createTournament = async (input: CreateTournamentInput): Promise<TournamentData> => {
+    const nowIso = new Date().toISOString();
+    const overrides: Partial<TournamentData> = {
+      id: 'new-tournament',
+      name: input.name.trim() || '2026 Championship Tournament',
+      subtitle: input.subtitle?.trim() || 'Live Schedule, Standings & Brackets',
+      classification: input.classification?.trim() || 'Varsity',
+      gender: input.gender?.trim() || 'Open',
+      year: input.year || new Date().getFullYear(),
+      dates: input.dates?.trim() || 'Tournament Dates TBD',
+      location: input.location?.trim() || 'Host City',
+      mainVenue: input.mainVenue?.trim() || 'Main Athletics Complex',
+      venues: input.venues && input.venues.length > 0 ? input.venues : [...DEFAULT_VENUES],
+      theme: sanitizeTheme(input.theme || DEFAULT_TOURNAMENT_THEME),
+      dayLabels: sanitizeDayLabels(input.dayLabels),
+      tiebreakConfig: sanitizeTiebreakConfig(input.tiebreakConfig || DEFAULT_TIEBREAK_CONFIG),
+      rulesContent: sanitizeRulesContent(input.rulesContent || DEFAULT_RULES_CONTENT),
+      logoUrl: (input.logoUrl || '').trim(),
+      createdAt: nowIso,
+      lastUpdated: nowIso,
+    };
+
+    const generated: TournamentData = input.populateSampleTeams
+      ? createDemoTournament(input.structureConfig.formatMode, input.structureConfig, overrides)
+      : createTournamentFromConfig(
+          input.structureConfig,
+          { ...overrides, isSkeletonMode: true },
+          undefined,
+          false
+        );
+
+    generated.logoUrl = (input.logoUrl || '').trim();
+    return await persistNewTournamentToCloud(generated);
+  };
+
+  const uploadPreviewDraft = async (draftId?: string): Promise<TournamentData> => {
+    let targetDraftId = draftId || activePreviewDraftIdRef.current;
+    let draftTournament: TournamentData | null = null;
+
+    if (isPreviewModeRef.current && previewTournamentRef.current && (!draftId || draftId === activePreviewDraftIdRef.current)) {
+      const saved = saveCurrentPreviewDraft();
+      draftTournament = saved?.tournament || previewTournamentRef.current;
+      targetDraftId = saved?.draftId || targetDraftId;
+    } else if (targetDraftId) {
+      const found = savedPreviewDraftsRef.current.find((d) => d.draftId === targetDraftId);
+      if (found) {
+        draftTournament = found.tournament;
+      }
+    }
+
+    if (!draftTournament) {
+      throw new Error('Saved preview draft not found.');
+    }
+
+    return await persistNewTournamentToCloud(draftTournament, {
+      consumeDraftId: targetDraftId,
+    });
   };
 
   const deleteTournament = async (tournamentId: string) => {
@@ -2869,7 +3178,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   // Generalized auto-advancement for pools -> repools -> bracket rounds -> finals/bronze & BYEs
   useEffect(() => {
-    if (!activeTournamentId || !isAdmin || tournament.matches.length === 0) return;
+    if ((!activeTournamentId && !isPreviewModeRef.current) || !isAdmin || tournament.matches.length === 0) return;
 
     const getClinchedFromPool = (
       poolMap: Record<PoolId, TeamStanding[]>,
@@ -4983,7 +5292,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         location: tournament.location,
         mainVenue: tournament.mainVenue,
         venues: tournament.venues,
-        logoUrl: rawTournament.logoUrl || tournament.logoUrl,
+        logoUrl: isPreviewModeRef.current ? tournament.logoUrl : rawTournament.logoUrl || tournament.logoUrl,
         theme: tournament.theme,
         dayLabels: tournament.dayLabels,
         tiebreakConfig: tournament.tiebreakConfig,
@@ -5039,7 +5348,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       ownerEmail: tournament.ownerEmail,
       collaboratorEmails: tournament.collaboratorEmails,
       createdAt: tournament.createdAt,
-      logoUrl: rawTournament.logoUrl || tournament.logoUrl,
+      logoUrl: isPreviewModeRef.current ? tournament.logoUrl : rawTournament.logoUrl || tournament.logoUrl,
     });
     await saveTournament(demo);
   };
@@ -5100,9 +5409,16 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         clearDesignPlanTarget,
         isPreviewMode,
         previewReturnToBilling,
+        savedPreviewDrafts,
+        activePreviewDraftId,
+        previewLastSavedAt,
         createStudioDraft,
         setCreateStudioDraft,
         enterTournamentPreview,
+        saveCurrentPreviewDraft,
+        resumePreviewDraft,
+        deletePreviewDraft,
+        uploadPreviewDraft,
         exitTournamentPreview,
         clearPreviewReturnToBilling,
         openTournament,

@@ -35,6 +35,7 @@ export const Header: React.FC<HeaderProps> = ({
     isSuperAdmin,
     isAuthenticated,
     isPreviewMode,
+    saveCurrentPreviewDraft,
     exitTournamentPreview,
     canCreateTournament,
     siteDefaults,
@@ -47,6 +48,13 @@ export const Header: React.FC<HeaderProps> = ({
   } = useTournament();
 
   const [quickCopied, setQuickCopied] = useState(false);
+  const [draftJustSaved, setDraftJustSaved] = useState(false);
+
+  const handleSaveDraftClick = () => {
+    saveCurrentPreviewDraft();
+    setDraftJustSaved(true);
+    window.setTimeout(() => setDraftJustSaved(false), 1800);
+  };
 
   const handleShareClick = () => {
     onOpenShare();
@@ -74,10 +82,24 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             {isPreviewMode ? (
               <>
-                <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-md">
-                  <Eye className="w-3 h-3" />
-                  <span>Setup Preview Only · Scores Locked</span>
+                <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-900">
+                  <Eye className="w-3.5 h-3.5 text-sky-700" />
+                  <span>Interactive Preview · Full Edit Sandbox</span>
                 </span>
+                <button
+                  type="button"
+                  onClick={handleSaveDraftClick}
+                  className="px-2.5 py-1 rounded-md border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[#0b2341] text-[11px] font-bold flex items-center gap-1 transition-colors whitespace-nowrap"
+                >
+                  {draftJustSaved ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-600" />
+                      <span className="text-emerald-700">Saved</span>
+                    </>
+                  ) : (
+                    <span>Save Draft</span>
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() =>
@@ -85,10 +107,12 @@ export const Header: React.FC<HeaderProps> = ({
                       openBilling: !canCreateTournament && !isSuperAdmin,
                     })
                   }
-                  className="px-2.5 py-1 rounded-md bg-[#0b2341] hover:bg-[#07172b] text-white text-[11px] font-bold flex items-center gap-1 transition-colors"
+                  className="px-2.5 py-1 rounded-md bg-[#0b2341] hover:bg-[#07172b] text-white text-[11px] font-bold flex items-center gap-1 transition-colors whitespace-nowrap"
                 >
                   <ArrowLeft className="w-3 h-3 text-sky-400" />
-                  <span>Back to Setup &amp; Pay</span>
+                  <span>
+                    {canCreateTournament || isSuperAdmin ? 'Upload Live' : 'Pay & Upload'}
+                  </span>
                 </button>
               </>
             ) : (

@@ -165,6 +165,10 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
     updateDayLabels,
     isPrimaryAdmin,
     isSuperAdmin,
+    isPreviewMode,
+    activePreviewDraftId,
+    deletePreviewDraft,
+    exitTournamentPreview,
     deleteTournament,
     convenorEmail,
     convenorUid,
@@ -773,7 +777,11 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
             <p className="text-xs opacity-85">
               Customize branding, color palette, tournament format, rules, tiebreakers, schedules, and live scores.
             </p>
-            {isCloudConnected ? (
+            {isPreviewMode ? (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-sky-200 bg-sky-950/60 border border-sky-400/40 px-2 py-0.5 rounded-md">
+                <span>Local Preview Sandbox · Auto-saved</span>
+              </span>
+            ) : isCloudConnected ? (
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 bg-emerald-950/60 border border-emerald-500/40 px-2 py-0.5 rounded-md">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                 <span>Live to all devices</span>
@@ -844,52 +852,68 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
       </div>
 
       {/* Shareable Spectator Link Bar */}
-      <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Link2 className="w-4 h-4 text-sky-600 shrink-0" />
-          <div className="min-w-0">
-            <div className="text-xs font-bold text-slate-900">
-              Shareable Spectator Link
-            </div>
-            <div className="text-[11px] text-slate-500">
-              Anyone with this link can follow live standings, scores, and brackets without logging in.
+      {isPreviewMode ? (
+        <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Link2 className="w-4 h-4 text-sky-600 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900">
+                Spectator Share Link Generates Upon Upload
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Customize teams, logos, schedules, and test scores here now. Your public link activates automatically when you upload live after paying.
+              </div>
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 sm:min-w-[320px]">
-          <input
-            type="text"
-            readOnly
-            value={getShareableUrl(tournament.id)}
-            onFocus={(e) => e.currentTarget.select()}
-            aria-label="Shareable spectator URL"
-            className="flex-1 bg-transparent text-xs font-mono text-slate-700 focus:outline-none min-w-0"
-          />
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(getShareableUrl(tournament.id));
-              } catch {}
-              setCopiedSpectatorUrl(true);
-              window.setTimeout(() => setCopiedSpectatorUrl(false), 2500);
-            }}
-            className="px-3 py-1.5 bg-t-primary hover-bg-t-primary-dark text-t-primary-fg rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-colors"
-          >
-            {copiedSpectatorUrl ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Copied</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-3.5 h-3.5 text-t-accent" />
-                <span>Copy Link</span>
-              </>
-            )}
-          </button>
+      ) : (
+        <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Link2 className="w-4 h-4 text-sky-600 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900">
+                Shareable Spectator Link
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Anyone with this link can follow live standings, scores, and brackets without logging in.
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 sm:min-w-[320px]">
+            <input
+              type="text"
+              readOnly
+              value={getShareableUrl(tournament.id)}
+              onFocus={(e) => e.currentTarget.select()}
+              aria-label="Shareable spectator URL"
+              className="flex-1 bg-transparent text-xs font-mono text-slate-700 focus:outline-none min-w-0"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(getShareableUrl(tournament.id));
+                } catch {}
+                setCopiedSpectatorUrl(true);
+                window.setTimeout(() => setCopiedSpectatorUrl(false), 2500);
+              }}
+              className="px-3 py-1.5 bg-t-primary hover-bg-t-primary-dark text-t-primary-fg rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-colors"
+            >
+              {copiedSpectatorUrl ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-t-accent" />
+                  <span>Copy Link</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Cloud Quota Banner */}
       {cloudStatus === 'quota_exceeded' && (
@@ -2833,7 +2857,11 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
                   )}
                 </div>
 
-                {isPrimaryAdmin ? (
+                {isPreviewMode ? (
+                  <p className="text-xs text-slate-600">
+                    Co-convenor email invitations unlock automatically once you upload this tournament draft to the cloud after payment.
+                  </p>
+                ) : isPrimaryAdmin ? (
                   <>
                     <form onSubmit={handleAddCoConvenor} className="space-y-2 text-xs">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -3026,7 +3054,29 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
             )}
           </div>
 
-          {(isPrimaryAdmin || isSuperAdmin) && (
+          {isPreviewMode ? (
+            <div className="bg-rose-50/70 border border-rose-300 rounded-2xl p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h4 className="text-sm font-black text-rose-900">Discard Preview Draft</h4>
+                <p className="text-xs text-rose-800/80 mt-0.5">
+                  Removes this local preview draft from your browser and returns to the Design Studio.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (activePreviewDraftId) {
+                    deletePreviewDraft(activePreviewDraftId);
+                  }
+                  exitTournamentPreview();
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Discard Draft</span>
+              </button>
+            </div>
+          ) : (isPrimaryAdmin || isSuperAdmin) && (
             <div className="bg-rose-50/70 border border-rose-300 rounded-2xl p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <h4 className="text-sm font-black text-rose-900">Delete Tournament Permanently</h4>
