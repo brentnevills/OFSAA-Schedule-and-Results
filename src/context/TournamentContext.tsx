@@ -59,6 +59,7 @@ import {
   db,
   auth,
   googleProvider,
+  FIREBASE_PROJECT_ID,
   handleFirestoreError,
   OperationType,
   testConnection,
@@ -74,7 +75,14 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User,
+} from 'firebase/auth';
 import {
   BillingConfigSettings,
   BillingLedgerEntry,
@@ -273,11 +281,14 @@ interface TournamentContextType {
   convenorUid: string | null;
   coConvenors: CoConvenor[];
   loginError: string | null;
+  authPopupBlocked: boolean;
+  canUseRedirectAuth: boolean;
   isLoading: boolean;
   isCloudConnected: boolean;
   cloudStatus: 'connecting' | 'connected' | 'quota_exceeded' | 'error';
   cloudError: string | null;
   loginWithGoogle: () => Promise<boolean>;
+  loginWithGoogleRedirect: () => Promise<void>;
   logout: () => Promise<void>;
   setCreatorAccessMode: (mode: CreatorAccessMode) => Promise<{ ok: boolean; error?: string }>;
   saveSiteDefaults: (
@@ -1081,6 +1092,15 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [previewReturnToBilling, setPreviewReturnToBilling] = useState<boolean>(false);
   const [previewLastSavedAt, setPreviewLastSavedAt] = useState<string | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [authPopupBlocked, setAuthPopupBlocked] = useState<boolean>(false);
+  const canUseRedirectAuth = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.self === window.top;
+    } catch {
+      return false;
+    }
+  }, []);
 
   const savedPreviewDraftsRef = useRef<SavedPreviewDraft[]>(savedPreviewDrafts);
   savedPreviewDraftsRef.current = savedPreviewDrafts;
@@ -1592,17 +1612,66 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   // Track Firebase Auth Session (any verified Google user can sign in and create/manage tournaments)
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (!isMountedRef.current) return;
-      if (user && user.emailVerified) {
-        setAuthUser(user);
-        setLoginError(null);
-      } else {
-        setAuthUser(null);
+    let active = true;
+    const markReady = () => {
+      if (active && isMountedRef.current) {
+        setAuthReady(true);
       }
-      setAuthReady(true);
-    });
-    return () => unsubscribe();
+    };
+
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      (user) => {
+        if (!active || !isMountedRef.current) return;
+        if (user && user.emailVerified) {
+          setAuthUser(user);
+          setLoginError(null);
+          setAuthPopupBlocked(false);
+        } else {
+          setAuthUser(null);
+        }
+        markReady();
+      },
+      () => {
+        markReady();
+      }
+    );
+
+    if (typeof auth.authStateReady === 'function') {
+      auth.authStateReady().then(markReady).catch(markReady);
+    }
+    const readyTimer = window.setTimeout(markReady, 1500);
+
+    getRedirectResult(auth)
+      .then((result) => {
+        if (!active || !isMountedRef.current || !result?.user) return;
+        if (result.user.emailVerified) {
+          setAuthUser(result.user);
+          setLoginError(null);
+          setAuthPopupBlocked(false);
+        } else {
+          setLoginError('Please use a Google account with a verified email address.');
+          signOut(auth).catch(() => {});
+        }
+      })
+      .catch((err: any) => {
+        if (!active || !isMountedRef.current) return;
+        const code = err?.code || '';
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        if (code === 'auth/unauthorized-domain') {
+          setLoginError(
+            `Google Sign-In is blocked for "${host}". Add "${host}" in Firebase Console (${FIREBASE_PROJECT_ID || 'your project'}) → Authentication → Settings → Authorized domains.`
+          );
+        } else if (code && code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+          setLoginError(err?.message || `Google sign-in failed (${code}). Please try again.`);
+        }
+      });
+
+    return () => {
+      active = false;
+      window.clearTimeout(readyTimer);
+      unsubscribe();
+    };
   }, []);
 
   // Legacy convenor verification & list watcher ONLY when viewing the legacy doc
@@ -3416,34 +3485,115 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, [activeTournamentId, standingsByPool, repoolStandingsByPool, isAdmin, tournament.teams, tournament.matches]);
 
+  const formatGoogleAuthError = useCallback(
+    (err: any, elapsedMs: number): { message: string; popupBlocked: boolean } => {
+      const code = String(err?.code || '');
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      if (code === 'auth/unauthorized-domain') {
+        return {
+          message: `Google Sign-In is not enabled for "${host}" yet. Add "${host}" in Firebase Console (${FIREBASE_PROJECT_ID || 'Firebase project'}) → Authentication → Settings → Authorized domains.`,
+          popupBlocked: false,
+        };
+      }
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        return {
+          message: canUseRedirectAuth
+            ? 'Your browser blocked the Google Sign-In popup. Allow popups for this site or use Redirect Sign-In below.'
+            : 'Your browser blocked the Google Sign-In popup. Please allow popups for this site and click Sign in with Google again.',
+          popupBlocked: true,
+        };
+      }
+      if (code === 'auth/popup-closed-by-user') {
+        if (elapsedMs < 700) {
+          return {
+            message: canUseRedirectAuth
+              ? 'The Google Sign-In popup closed immediately (often blocked by Safari/privacy shields or third-party cookie restrictions). Allow popups or use Redirect Sign-In below.'
+              : 'The Google Sign-In popup closed immediately. Allow popups and third-party cookies for accounts.google.com / firebaseapp.com, or open the app in a standalone tab.',
+            popupBlocked: true,
+          };
+        }
+        return {
+          message: 'Google sign-in was cancelled before finishing.',
+          popupBlocked: false,
+        };
+      }
+      if (code === 'auth/cancelled-popup-request') {
+        return {
+          message: 'Previous Google sign-in attempt was cancelled. Please try again.',
+          popupBlocked: false,
+        };
+      }
+      if (code === 'auth/operation-not-allowed') {
+        return {
+          message: `Google Sign-In is disabled in Firebase Console (${FIREBASE_PROJECT_ID || 'Firebase project'}) → Authentication → Sign-in method.`,
+          popupBlocked: false,
+        };
+      }
+      if (code === 'auth/network-request-failed') {
+        return {
+          message:
+            'Network error contacting Google Sign-In. Check your internet connection or disable tracker/ad blockers for this site.',
+          popupBlocked: false,
+        };
+      }
+      if (code === 'auth/web-storage-unsupported' || code === 'auth/internal-error') {
+        return {
+          message:
+            'Browser storage or third-party cookies required by Google Sign-In are blocked in this window. Enable cookies/popups or open the site in a standard browser tab.',
+          popupBlocked: canUseRedirectAuth,
+        };
+      }
+      const rawMsg = err?.message ? String(err.message) : 'Google sign-in failed. Please try again.';
+      return {
+        message: code ? `${rawMsg} (${code})` : rawMsg,
+        popupBlocked: false,
+      };
+    },
+    [canUseRedirectAuth]
+  );
+
   const loginWithGoogle = async (): Promise<boolean> => {
     setLoginError(null);
+    setAuthPopupBlocked(false);
+    const startedAt = Date.now();
     try {
       const result = await signInWithPopup(auth, googleProvider);
       const user = result.user;
       if (!user || !user.emailVerified) {
         setLoginError('Please use a Google account with a verified email address.');
+        signOut(auth).catch(() => {});
         return false;
       }
       setAuthUser(user);
+      setAuthReady(true);
       return true;
     } catch (err: any) {
-      const code = err?.code || '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setLoginError('Google sign-in was cancelled.');
-      } else if (code === 'auth/unauthorized-domain') {
-        setLoginError(
-          'This domain is not authorized for Google sign-in yet. Add this hostname under Firebase Authentication Authorized domains.'
-        );
-      } else {
-        setLoginError(err?.message || 'Google sign-in failed. Please try again.');
-      }
+      const { message, popupBlocked } = formatGoogleAuthError(err, Date.now() - startedAt);
+      console.warn('Google Sign-In failed:', err?.code || err);
+      setLoginError(message);
+      setAuthPopupBlocked(popupBlocked);
       return false;
+    }
+  };
+
+  const loginWithGoogleRedirect = async (): Promise<void> => {
+    setLoginError(null);
+    setAuthPopupBlocked(false);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err: any) {
+      const { message } = formatGoogleAuthError(err, 1000);
+      console.warn('Google Redirect Sign-In failed:', err?.code || err);
+      setLoginError(message);
     }
   };
 
   const logout = async () => {
     setLoginError(null);
+    setAuthPopupBlocked(false);
     try {
       await signOut(auth);
     } catch (err) {
@@ -5898,11 +6048,14 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         convenorUid,
         coConvenors,
         loginError,
+        authPopupBlocked,
+        canUseRedirectAuth,
         isLoading,
         isCloudConnected,
         cloudStatus,
         cloudError,
         loginWithGoogle,
+        loginWithGoogleRedirect,
         logout,
         setCreatorAccessMode,
         saveSiteDefaults,

@@ -16,10 +16,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
     isAdmin,
     userEmail,
     loginWithGoogle,
+    loginWithGoogleRedirect,
     logout,
     goHome,
     loginError,
-    authReady,
+    authPopupBlocked,
+    canUseRedirectAuth,
   } = useTournament();
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -103,16 +105,27 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
               </div>
 
               {loginError && (
-                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
-                  <span>{loginError}</span>
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 space-y-2">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+                    <span>{loginError}</span>
+                  </div>
+                  {authPopupBlocked && canUseRedirectAuth && (
+                    <button
+                      type="button"
+                      onClick={() => void loginWithGoogleRedirect()}
+                      className="w-full py-1.5 px-3 rounded-md bg-rose-700 hover:bg-rose-800 text-white font-bold text-[11px] transition-colors"
+                    >
+                      Use Redirect Sign-In Instead
+                    </button>
+                  )}
                 </div>
               )}
 
               <button
                 type="button"
                 onClick={handleGoogleSignIn}
-                disabled={isSubmitting || !authReady}
+                disabled={isSubmitting}
                 className="w-full py-2.5 px-4 rounded-xl bg-t-primary hover-bg-t-primary-dark text-t-primary-fg text-xs font-bold shadow-sm flex items-center justify-center gap-2.5 transition-colors disabled:opacity-50"
               >
                 <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">

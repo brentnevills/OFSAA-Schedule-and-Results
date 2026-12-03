@@ -192,8 +192,11 @@ export const DesignPage: React.FC = () => {
     userDisplayName,
     convenorUid,
     loginWithGoogle,
+    loginWithGoogleRedirect,
     logout,
     loginError,
+    authPopupBlocked,
+    canUseRedirectAuth,
     myTournaments,
     myTournamentsLoading,
     myTournamentsError,
@@ -925,6 +928,17 @@ export const DesignPage: React.FC = () => {
     e.preventDefault();
     setCreateError(null);
 
+    if (!isAuthenticated) {
+      setIsSigningIn(true);
+      const ok = await loginWithGoogle();
+      setIsSigningIn(false);
+      if (!ok) return;
+      if (!name.trim()) {
+        setCreateError('Signed in! Enter a tournament title to launch.');
+        return;
+      }
+    }
+
     if (!name.trim()) {
       setCreateError('Please enter a tournament title.');
       return;
@@ -932,14 +946,6 @@ export const DesignPage: React.FC = () => {
 
     setIsCreating(true);
     try {
-      if (!isAuthenticated) {
-        const ok = await loginWithGoogle();
-        if (!ok) {
-          setIsCreating(false);
-          return;
-        }
-      }
-
       const { input } = buildStudioPayload();
       const created = await createTournament(input);
       openTournament(created.id);
@@ -1066,7 +1072,7 @@ export const DesignPage: React.FC = () => {
               <button
                 type="button"
                 onClick={handleSignIn}
-                disabled={isSigningIn || !authReady}
+                disabled={isSigningIn}
                 className="px-4 py-2 text-xs font-bold text-white bg-[#0b2341] hover:bg-[#07172b] rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 <LogIn className="w-3.5 h-3.5 text-sky-400" />
@@ -1133,9 +1139,18 @@ export const DesignPage: React.FC = () => {
 
           {loginError && (
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-5">
-              <p className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3.5 py-2.5">
-                {loginError}
-              </p>
+              <div className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <span>{loginError}</span>
+                {authPopupBlocked && canUseRedirectAuth && (
+                  <button
+                    type="button"
+                    onClick={() => void loginWithGoogleRedirect()}
+                    className="px-3 py-1 rounded-md bg-rose-700 hover:bg-rose-800 text-white font-bold text-[11px] transition-colors shrink-0"
+                  >
+                    Use Redirect Sign-In Instead
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </section>
@@ -1795,6 +1810,21 @@ export const DesignPage: React.FC = () => {
                     {createError && (
                       <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
                         {createError}
+                      </div>
+                    )}
+
+                    {!isAuthenticated && loginError && (
+                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium space-y-2">
+                        <div>{loginError}</div>
+                        {authPopupBlocked && canUseRedirectAuth && (
+                          <button
+                            type="button"
+                            onClick={() => void loginWithGoogleRedirect()}
+                            className="w-full py-1.5 px-3 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-bold text-[11px] transition-colors"
+                          >
+                            Use Redirect Sign-In Instead
+                          </button>
+                        )}
                       </div>
                     )}
 
@@ -2927,22 +2957,38 @@ export const DesignPage: React.FC = () => {
 
                       <div>
                         {!isAuthenticated ? (
-                          <button
-                            type="button"
-                            onClick={handleSignIn}
-                            disabled={isSigningIn || !authReady}
-                            className="w-full py-2.5 px-4 rounded-xl bg-[#0b2341] hover:bg-[#07172b] disabled:opacity-50 text-white font-bold flex items-center justify-center gap-2 transition-colors"
-                          >
-                            <LogIn className="w-4 h-4 text-sky-400" />
-                            <span>
-                              {isSigningIn
-                                ? 'Signing in...'
-                                : `Sign in with Google to Pay (${formatCurrencyCents(
-                                    calculatedRequestAmountCents,
-                                    billingConfig.currency
-                                  )})`}
-                            </span>
-                          </button>
+                          <div className="space-y-2.5">
+                            {loginError && (
+                              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium space-y-2">
+                                <div>{loginError}</div>
+                                {authPopupBlocked && canUseRedirectAuth && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void loginWithGoogleRedirect()}
+                                    className="w-full py-1.5 px-3 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-bold text-[11px] transition-colors"
+                                  >
+                                    Use Redirect Sign-In Instead
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={handleSignIn}
+                              disabled={isSigningIn}
+                              className="w-full py-2.5 px-4 rounded-xl bg-[#0b2341] hover:bg-[#07172b] disabled:opacity-50 text-white font-bold flex items-center justify-center gap-2 transition-colors"
+                            >
+                              <LogIn className="w-4 h-4 text-sky-400" />
+                              <span>
+                                {isSigningIn
+                                  ? 'Signing in...'
+                                  : `Sign in with Google to Pay (${formatCurrencyCents(
+                                      calculatedRequestAmountCents,
+                                      billingConfig.currency
+                                    )})`}
+                              </span>
+                            </button>
+                          </div>
                         ) : reqPayMethod === 'stripe' && stripeEnabled ? (
                           <button
                             type="button"
@@ -3078,24 +3124,40 @@ export const DesignPage: React.FC = () => {
           )}
 
           {!isAuthenticated ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
-              <div className="space-y-1.5 max-w-xl">
-                <h3 className="font-display text-lg font-bold text-slate-900">
-                  Sign in to manage your saved tournaments
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Log in with Firebase Google Sign-In to save tournaments to your account, share spectator links, and update live scores from any court or device.
-                </p>
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 space-y-4">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+                <div className="space-y-1.5 max-w-xl">
+                  <h3 className="font-display text-lg font-bold text-slate-900">
+                    Sign in to manage your saved tournaments
+                  </h3>
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    Log in with Firebase Google Sign-In to save tournaments to your account, share spectator links, and update live scores from any court or device.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSignIn}
+                  disabled={isSigningIn}
+                  className="px-5 py-2.5 text-sm font-bold text-white bg-[#0b2341] hover:bg-[#07172b] rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50"
+                >
+                  <LogIn className="w-4 h-4 text-sky-400" />
+                  <span>{isSigningIn ? 'Signing in...' : 'Sign in with Google'}</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={handleSignIn}
-                disabled={isSigningIn || !authReady}
-                className="px-5 py-2.5 text-sm font-bold text-white bg-[#0b2341] hover:bg-[#07172b] rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50"
-              >
-                <LogIn className="w-4 h-4 text-sky-400" />
-                <span>{isSigningIn ? 'Signing in...' : 'Sign in with Google'}</span>
-              </button>
+              {loginError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium flex flex-wrap items-center justify-between gap-2">
+                  <span>{loginError}</span>
+                  {authPopupBlocked && canUseRedirectAuth && (
+                    <button
+                      type="button"
+                      onClick={() => void loginWithGoogleRedirect()}
+                      className="px-3 py-1 rounded-md bg-rose-700 hover:bg-rose-800 text-white font-bold text-[11px] transition-colors shrink-0"
+                    >
+                      Use Redirect Sign-In Instead
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-5">

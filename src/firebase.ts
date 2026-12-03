@@ -7,6 +7,7 @@ import firebaseConfig from '../firebase-applet-config.json';
 const app = initializeApp(firebaseConfig);
 
 // CRITICAL: Must pass firestoreDatabaseId from firebase-applet-config.json
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId || '';
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
