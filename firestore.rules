@@ -76,26 +76,16 @@ service cloud.firestore {
 
     function leagueHasActiveAccess(leagueData) {
       return leagueData.licenseStatus == 'active' &&
-             ((('includesAllTournaments' in leagueData) && leagueData.includesAllTournaments == true) ||
-              leagueData.billingModel == 'invoice' ||
+             (leagueData.billingModel == 'invoice' ||
               leagueData.tournamentCredits >= 1);
     }
 
-    function userHasUnlimitedOrAllAccess() {
+    function userHasUnlimitedPass() {
       return isSignedIn() &&
              userEmailLower().size() > 0 &&
              exists(/databases/$(database)/documents/tournament_creators/$(userEmailLower())) &&
-             (
-               (('unlimitedAccess' in get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data) &&
-                get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data.unlimitedAccess == true) ||
-               (('leagueId' in get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data) &&
-                get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data.leagueId is string &&
-                get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data.leagueId.size() > 0 &&
-                exists(/databases/$(database)/documents/leagues/$(get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data.leagueId)) &&
-                get(/databases/$(database)/documents/leagues/$(get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data.leagueId)).data.licenseStatus == 'active' &&
-                ('includesAllTournaments' in get(/databases/$(database)/documents/leagues/$(get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data.leagueId)).data) &&
-                get(/databases/$(database)/documents/leagues/$(get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data.leagueId)).data.includesAllTournaments == true)
-             );
+             ('unlimitedAccess' in get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data) &&
+             get(/databases/$(database)/documents/tournament_creators/$(userEmailLower())).data.unlimitedAccess == true;
     }
 
     function creatorHasValidPassOrLeague(creatorData) {
@@ -241,9 +231,8 @@ service cloud.firestore {
 
     function isValidBillingConfigDoc(data) {
       return data.keys().hasAll(['defaultAnnualFeeCents', 'defaultPerTournamentFeeCents', 'currency', 'enforceLicensing', 'allowPayAsYouGoInvoicing', 'paymentInstructions', 'updatedAt']) &&
-             data.keys().hasOnly(['defaultAnnualFeeCents', 'defaultAllAccessFeeCents', 'defaultPerTournamentFeeCents', 'defaultIndividualTournamentFeeCents', 'currency', 'enforceLicensing', 'allowPayAsYouGoInvoicing', 'paymentInstructions', 'updatedAt']) &&
+             data.keys().hasOnly(['defaultAnnualFeeCents', 'defaultPerTournamentFeeCents', 'defaultIndividualTournamentFeeCents', 'currency', 'enforceLicensing', 'allowPayAsYouGoInvoicing', 'paymentInstructions', 'updatedAt']) &&
              data.defaultAnnualFeeCents is int && data.defaultAnnualFeeCents >= 0 && data.defaultAnnualFeeCents <= 100000000 &&
-             (!('defaultAllAccessFeeCents' in data) || (data.defaultAllAccessFeeCents is int && data.defaultAllAccessFeeCents >= 0 && data.defaultAllAccessFeeCents <= 100000000)) &&
              data.defaultPerTournamentFeeCents is int && data.defaultPerTournamentFeeCents >= 0 && data.defaultPerTournamentFeeCents <= 10000000 &&
              (!('defaultIndividualTournamentFeeCents' in data) || (data.defaultIndividualTournamentFeeCents is int && data.defaultIndividualTournamentFeeCents >= 0 && data.defaultIndividualTournamentFeeCents <= 10000000)) &&
              data.currency in ['CAD', 'USD'] &&
@@ -255,7 +244,7 @@ service cloud.firestore {
 
     function isValidLeagueDoc(data, docId) {
       return data.keys().hasAll(['id', 'name', 'shortCode', 'contactEmail', 'billingModel', 'licenseStatus', 'licenseStartsAt', 'licenseExpiresAt', 'annualFeeCents', 'annualFeePaid', 'perTournamentFeeCents', 'tournamentCredits', 'tournamentsCreatedCount', 'unbilledFeesCents', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['id', 'name', 'shortCode', 'contactName', 'contactEmail', 'billingModel', 'licenseStatus', 'licenseStartsAt', 'licenseExpiresAt', 'annualFeeCents', 'annualFeePaid', 'includesAllTournaments', 'allAccessFeeCents', 'perTournamentFeeCents', 'tournamentCredits', 'tournamentsCreatedCount', 'unbilledFeesCents', 'notes', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'name', 'shortCode', 'contactName', 'contactEmail', 'billingModel', 'licenseStatus', 'licenseStartsAt', 'licenseExpiresAt', 'annualFeeCents', 'annualFeePaid', 'perTournamentFeeCents', 'tournamentCredits', 'tournamentsCreatedCount', 'unbilledFeesCents', 'notes', 'createdAt', 'updatedAt']) &&
              data.id is string && data.id == docId && data.id.size() <= 100 &&
              data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
              data.shortCode is string && data.shortCode.size() > 0 && data.shortCode.size() <= 24 &&
@@ -267,8 +256,6 @@ service cloud.firestore {
              data.licenseExpiresAt is string && data.licenseExpiresAt.size() <= 32 &&
              data.annualFeeCents is int && data.annualFeeCents >= 0 && data.annualFeeCents <= 100000000 &&
              data.annualFeePaid is bool &&
-             (!('includesAllTournaments' in data) || data.includesAllTournaments is bool) &&
-             (!('allAccessFeeCents' in data) || (data.allAccessFeeCents is int && data.allAccessFeeCents >= 0 && data.allAccessFeeCents <= 100000000)) &&
              data.perTournamentFeeCents is int && data.perTournamentFeeCents >= 0 && data.perTournamentFeeCents <= 10000000 &&
              data.tournamentCredits is int && data.tournamentCredits >= 0 && data.tournamentCredits <= 10000 &&
              data.tournamentsCreatedCount is int && data.tournamentsCreatedCount >= 0 && data.tournamentsCreatedCount <= 100000 &&
@@ -282,18 +269,13 @@ service cloud.firestore {
       return prev.licenseStatus == 'active' &&
              next.diff(prev).affectedKeys().hasOnly(['tournamentCredits', 'tournamentsCreatedCount', 'unbilledFeesCents', 'updatedAt']) &&
              next.tournamentsCreatedCount == prev.tournamentsCreatedCount + 1 &&
-             ((('includesAllTournaments' in prev) &&
-               prev.includesAllTournaments == true &&
-               next.tournamentCredits == prev.tournamentCredits &&
+             ((prev.billingModel == 'credits' &&
+               prev.tournamentCredits >= 1 &&
+               next.tournamentCredits == prev.tournamentCredits - 1 &&
                next.unbilledFeesCents == prev.unbilledFeesCents) ||
-              ((!('includesAllTournaments' in prev) || prev.includesAllTournaments != true) &&
-               ((prev.billingModel == 'credits' &&
-                 prev.tournamentCredits >= 1 &&
-                 next.tournamentCredits == prev.tournamentCredits - 1 &&
-                 next.unbilledFeesCents == prev.unbilledFeesCents) ||
-                (prev.billingModel == 'invoice' &&
-                 next.tournamentCredits == prev.tournamentCredits &&
-                 next.unbilledFeesCents == prev.unbilledFeesCents + prev.perTournamentFeeCents))));
+              (prev.billingModel == 'invoice' &&
+               next.tournamentCredits == prev.tournamentCredits &&
+               next.unbilledFeesCents == prev.unbilledFeesCents + prev.perTournamentFeeCents));
     }
 
     function isValidBillingLedgerDoc(data, docId) {
@@ -320,15 +302,14 @@ service cloud.firestore {
 
     function isValidBillingRequestDoc(data, docId) {
       return data.keys().hasAll(['id', 'requesterEmail', 'requesterUid', 'leagueName', 'requestType', 'creditsRequested', 'amountCents', 'currency', 'paymentMethod', 'status', 'createdAt']) &&
-             data.keys().hasOnly(['id', 'requesterEmail', 'requesterUid', 'leagueId', 'leagueName', 'licenseCode', 'requestType', 'includesAllTournaments', 'creditsRequested', 'amountCents', 'currency', 'paymentMethod', 'referenceNote', 'stripeSessionId', 'status', 'createdAt', 'resolvedAt', 'resolvedBy']) &&
+             data.keys().hasOnly(['id', 'requesterEmail', 'requesterUid', 'leagueId', 'leagueName', 'licenseCode', 'requestType', 'creditsRequested', 'amountCents', 'currency', 'paymentMethod', 'referenceNote', 'stripeSessionId', 'status', 'createdAt', 'resolvedAt', 'resolvedBy']) &&
              data.id is string && data.id == docId && data.id.size() <= 128 &&
              data.requesterEmail is string && data.requesterEmail.size() >= 3 && data.requesterEmail.size() <= 128 &&
              data.requesterUid is string && data.requesterUid.size() > 0 && data.requesterUid.size() <= 128 &&
              (!('leagueId' in data) || (data.leagueId is string && data.leagueId.size() <= 128)) &&
              data.leagueName is string && data.leagueName.size() > 0 && data.leagueName.size() <= 120 &&
              (!('licenseCode' in data) || (data.licenseCode is string && data.licenseCode.size() <= 64)) &&
-             data.requestType in ['individual_tournament', 'organizer_unlock', 'new_league', 'annual_renewal', 'upgrade_all_access', 'credit_pack', 'invoice_payment'] &&
-             (!('includesAllTournaments' in data) || data.includesAllTournaments is bool) &&
+             data.requestType in ['individual_tournament', 'organizer_unlock', 'new_league', 'annual_renewal', 'credit_pack', 'invoice_payment'] &&
              data.creditsRequested is int && data.creditsRequested >= 0 && data.creditsRequested <= 10000 &&
              data.amountCents is int && data.amountCents >= 0 && data.amountCents <= 100000000 &&
              data.currency in ['CAD', 'USD'] &&
@@ -567,7 +548,7 @@ service cloud.firestore {
                          (incoming().status in ['unpaid', 'credited'] ||
                           (incoming().status == 'waived' &&
                            incoming().amountCents == 0 &&
-                           userHasUnlimitedOrAllAccess())) &&
+                           userHasUnlimitedPass())) &&
                          incoming().amountCents >= 0 &&
                          ('tournamentId' in incoming()) &&
                          isValidId(incoming().tournamentId)));

@@ -6,7 +6,6 @@ export type LeagueLicenseStatus = 'active' | 'pending' | 'expired' | 'suspended'
 
 export interface BillingConfigSettings {
   defaultAnnualFeeCents: number;
-  defaultAllAccessFeeCents: number;
   defaultPerTournamentFeeCents: number;
   defaultIndividualTournamentFeeCents: number;
   currency: BillingCurrency;
@@ -28,8 +27,6 @@ export interface LeagueOrganization {
   licenseExpiresAt: string; // YYYY-MM-DD
   annualFeeCents: number;
   annualFeePaid: boolean;
-  includesAllTournaments?: boolean;
-  allAccessFeeCents?: number;
   perTournamentFeeCents: number;
   tournamentCredits: number;
   tournamentsCreatedCount: number;
@@ -80,7 +77,6 @@ export type BillingRequestType =
   | 'organizer_unlock'
   | 'new_league'
   | 'annual_renewal'
-  | 'upgrade_all_access'
   | 'credit_pack'
   | 'invoice_payment';
 
@@ -109,7 +105,6 @@ export interface BillingRequest {
   leagueName: string;
   licenseCode?: string;
   requestType: BillingRequestType;
-  includesAllTournaments?: boolean;
   creditsRequested: number;
   amountCents: number;
   currency: BillingCurrency;

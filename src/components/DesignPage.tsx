@@ -239,7 +239,6 @@ export const DesignPage: React.FC = () => {
   const [unlockQty, setUnlockQty] = useState<number>(1);
   const [individualQty, setIndividualQty] = useState<number>(1);
   const [newLeagueCredits, setNewLeagueCredits] = useState<number>(0);
-  const [newLeagueIncludesAllAccess, setNewLeagueIncludesAllAccess] = useState<boolean>(false);
   const [isValidatingCode, setIsValidatingCode] = useState<boolean>(false);
   const [codeCheckError, setCodeCheckError] = useState<string | null>(null);
   const [reqType, setReqType] = useState<BillingRequestType>('individual_tournament');
@@ -390,13 +389,8 @@ export const DesignPage: React.FC = () => {
       setReqType('individual_tournament');
     } else if (designPlanTarget === 'organizer_unlock') {
       setReqType('organizer_unlock');
-    } else if (designPlanTarget === 'new_league_solo') {
+    } else if (designPlanTarget === 'new_league') {
       setReqType('new_league');
-      setNewLeagueIncludesAllAccess(false);
-    } else if (designPlanTarget === 'new_league_all_access') {
-      setReqType('new_league');
-      setNewLeagueIncludesAllAccess(true);
-      setNewLeagueCredits(0);
     }
     window.setTimeout(() => {
       billingSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -421,8 +415,6 @@ export const DesignPage: React.FC = () => {
             ? 'annual_renewal'
             : myLeague.billingModel === 'invoice' && myLeague.unbilledFeesCents > 0
             ? 'invoice_payment'
-            : myLeague.includesAllTournaments
-            ? 'annual_renewal'
             : 'credit_pack'
         );
       }
@@ -440,7 +432,6 @@ export const DesignPage: React.FC = () => {
     myLeague?.licenseStatus,
     myLeague?.billingModel,
     myLeague?.unbilledFeesCents,
-    myLeague?.includesAllTournaments,
   ]);
 
   // Verify Stripe Checkout return session if returning from Stripe
@@ -527,24 +518,13 @@ export const DesignPage: React.FC = () => {
       ? myLeague.perTournamentFeeCents
       : billingConfig.defaultPerTournamentFeeCents;
     const annualCents = myLeague ? myLeague.annualFeeCents : billingConfig.defaultAnnualFeeCents;
-    const allAccessAddonCents = myLeague
-      ? myLeague.allAccessFeeCents ?? billingConfig.defaultAllAccessFeeCents
-      : billingConfig.defaultAllAccessFeeCents;
     if (reqType === 'new_league') {
-      const creditsSubtotal = newLeagueIncludesAllAccess
-        ? 0
-        : Math.max(0, newLeagueCredits) * billingConfig.defaultPerTournamentFeeCents;
-      return (
-        billingConfig.defaultAnnualFeeCents +
-        (newLeagueIncludesAllAccess ? billingConfig.defaultAllAccessFeeCents : 0) +
-        creditsSubtotal
-      );
-    }
-    if (reqType === 'upgrade_all_access') {
-      return allAccessAddonCents;
+      const creditsSubtotal =
+        Math.max(0, newLeagueCredits) * billingConfig.defaultPerTournamentFeeCents;
+      return billingConfig.defaultAnnualFeeCents + creditsSubtotal;
     }
     if (reqType === 'annual_renewal') {
-      return annualCents + (myLeague?.includesAllTournaments ? allAccessAddonCents : 0);
+      return annualCents;
     }
     if (reqType === 'invoice_payment') {
       return myLeague ? myLeague.unbilledFeesCents : perEventCents;
@@ -556,7 +536,6 @@ export const DesignPage: React.FC = () => {
     individualFeePerEventCents,
     unlockQty,
     newLeagueCredits,
-    newLeagueIncludesAllAccess,
     reqCreditsPack,
     verifiedLicenseCode,
     myLeague,
@@ -610,13 +589,6 @@ export const DesignPage: React.FC = () => {
     }
     setIsSubmittingBilling(true);
 
-    const resolvedIncludesAllAccess =
-      reqType === 'new_league'
-        ? newLeagueIncludesAllAccess
-        : reqType === 'upgrade_all_access'
-        ? true
-        : undefined;
-
     const res = await submitBillingRequest({
       requestType: reqType,
       leagueId:
@@ -627,16 +599,13 @@ export const DesignPage: React.FC = () => {
           : myLeague?.id,
       leagueName: resolvedLeagueName,
       licenseCode: reqType === 'organizer_unlock' ? verifiedLicenseCode?.code : undefined,
-      includesAllTournaments: resolvedIncludesAllAccess,
       creditsRequested:
         reqType === 'individual_tournament'
           ? Math.max(1, individualQty)
           : reqType === 'organizer_unlock'
           ? unlockCreditsCount
           : reqType === 'new_league'
-          ? newLeagueIncludesAllAccess
-            ? 0
-            : Math.max(0, newLeagueCredits)
+          ? Math.max(0, newLeagueCredits)
           : reqType === 'credit_pack'
           ? reqCreditsPack
           : 0,
@@ -657,11 +626,7 @@ export const DesignPage: React.FC = () => {
                 unlockCreditsCount === 1 ? '' : 's'
               })! Once confirmed by the site administrator, tournament creation unlocks automatically.`
             : reqType === 'new_league'
-            ? newLeagueIncludesAllAccess
-              ? 'Organization License + All-Tournaments Access application submitted! Once confirmed by the site administrator, every tournament in your organization will have included access.'
-              : 'Solo Organization License application submitted! Once confirmed, organizers in your organization will pay the per-tournament fee per event.'
-            : reqType === 'upgrade_all_access'
-            ? 'All-Tournaments Access upgrade submitted! Once confirmed by the site administrator, all tournaments in your organization will receive included access.'
+            ? 'Organization License application submitted! Once confirmed, organizers in your organization can create tournaments at the organization per-event rate.'
             : 'Request submitted! Once payment is confirmed by the site administrator, your license or credits will be updated.',
       });
       setReqNote('');
@@ -696,12 +661,6 @@ export const DesignPage: React.FC = () => {
       return;
     }
     setIsSubmittingBilling(true);
-    const resolvedIncludesAllAccess =
-      reqType === 'new_league'
-        ? newLeagueIncludesAllAccess
-        : reqType === 'upgrade_all_access'
-        ? true
-        : undefined;
     const res = await startStripeCheckout({
       requestType: reqType,
       leagueId:
@@ -712,16 +671,13 @@ export const DesignPage: React.FC = () => {
           : myLeague?.id,
       leagueName: targetLeagueName,
       licenseCode: reqType === 'organizer_unlock' ? verifiedLicenseCode?.code : undefined,
-      includesAllTournaments: resolvedIncludesAllAccess,
       creditsCount:
         reqType === 'individual_tournament'
           ? Math.max(1, individualQty)
           : reqType === 'organizer_unlock'
           ? unlockCreditsCount
           : reqType === 'new_league'
-          ? newLeagueIncludesAllAccess
-            ? 0
-            : Math.max(0, newLeagueCredits)
+          ? Math.max(0, newLeagueCredits)
           : reqType === 'credit_pack'
           ? reqCreditsPack
           : 0,
@@ -736,11 +692,7 @@ export const DesignPage: React.FC = () => {
               unlockCreditsCount === 1 ? '' : 's'
             })`
           : reqType === 'new_league'
-          ? `${targetLeagueName} — Organization License${
-              newLeagueIncludesAllAccess ? ' + All-Tournaments Access' : ' (Solo)'
-            }`
-          : reqType === 'upgrade_all_access'
-          ? `${targetLeagueName} — All-Tournaments Access Upgrade`
+          ? `${targetLeagueName} — Annual Organization License`
           : `${targetLeagueName} — ${reqType.replace(/_/g, ' ')}`,
     });
     setIsSubmittingBilling(false);
@@ -2110,7 +2062,7 @@ export const DesignPage: React.FC = () => {
                           </span>
                         ) : myLeague ? (
                           <span className="text-xs font-semibold text-sky-700">
-                            · {myLeague.includesAllTournaments ? 'All-Tournaments Access' : 'Solo License'}
+                            · Organization License
                           </span>
                         ) : (
                           <span className="text-xs font-semibold text-emerald-700">· Active</span>
@@ -2131,14 +2083,10 @@ export const DesignPage: React.FC = () => {
                     {isAuthenticated && !canCreateTournament && licenseBlockReason
                       ? licenseBlockReason
                       : myLeague
-                      ? `License active until ${myLeague.licenseExpiresAt} · ${
-                          myLeague.includesAllTournaments
-                            ? 'All league tournaments included ($0 / event)'
-                            : `Solo License (${formatCurrencyCents(
-                                myLeague.perTournamentFeeCents,
-                                billingConfig.currency
-                              )} / event)`
-                        } · Cloud hosting included.`
+                      ? `License active until ${myLeague.licenseExpiresAt} · Organization License (${formatCurrencyCents(
+                          myLeague.perTournamentFeeCents,
+                          billingConfig.currency
+                        )} / event) · Cloud hosting included.`
                       : 'Compare Individual Passes, League Licensing Codes, or Annual Organization Licenses below. Cloud & Firebase hosting are included.'}
                   </p>
                 </div>
@@ -2348,10 +2296,15 @@ export const DesignPage: React.FC = () => {
                               </span>
                               <div className="min-w-0">
                                 <div className="font-bold text-[#0b2341] text-xs sm:text-sm">
-                                  Annual Organization License (Solo or All-Tournaments)
+                                  Annual Organization License
                                 </div>
                                 <div className="text-[11px] text-slate-500 mt-0.5">
-                                  For leagues &amp; athletic associations (OFSAA, OVA, school boards)
+                                  For leagues &amp; athletic associations (member hosts pay{' '}
+                                  {formatCurrencyCents(
+                                    billingConfig.defaultPerTournamentFeeCents,
+                                    billingConfig.currency
+                                  )}
+                                  /event)
                                 </div>
                               </div>
                             </div>
@@ -2361,65 +2314,13 @@ export const DesignPage: React.FC = () => {
                                   billingConfig.defaultAnnualFeeCents,
                                   billingConfig.currency
                                 )}
-                                +
                               </div>
                               <div className="text-[10px] text-slate-500">per year</div>
                             </div>
                           </button>
                         )}
 
-                        {myLeague &&
-                          myLeague.licenseStatus === 'active' &&
-                          !myLeague.includesAllTournaments && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                explicitPlanSelectedRef.current = true;
-                                setReqType('upgrade_all_access');
-                                setBillingNotice(null);
-                              }}
-                              className={`w-full px-4 py-3.5 flex items-center justify-between gap-4 text-left transition-colors ${
-                                reqType === 'upgrade_all_access'
-                                  ? 'bg-sky-50/70'
-                                  : 'hover:bg-slate-50'
-                              }`}
-                            >
-                              <div className="flex items-start gap-3 min-w-0">
-                                <span
-                                  className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                                    reqType === 'upgrade_all_access'
-                                      ? 'border-[#0b2341] bg-[#0b2341]'
-                                      : 'border-slate-300 bg-white'
-                                  }`}
-                                >
-                                  {reqType === 'upgrade_all_access' && (
-                                    <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                                  )}
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="font-bold text-[#0b2341] text-xs sm:text-sm">
-                                    Upgrade Org to All-Tournaments Access
-                                  </div>
-                                  <div className="text-[11px] text-slate-500 mt-0.5">
-                                    Remove all per-event fees across {myLeague.shortCode} ($0/event)
-                                  </div>
-                                </div>
-                              </div>
-                              <div className="text-right shrink-0">
-                                <div className="font-mono tabular-nums font-extrabold text-sm text-emerald-700">
-                                  +
-                                  {formatCurrencyCents(
-                                    myLeague.allAccessFeeCents ??
-                                      billingConfig.defaultAllAccessFeeCents,
-                                    billingConfig.currency
-                                  )}
-                                </div>
-                                <div className="text-[10px] text-slate-500">annual add-on</div>
-                              </div>
-                            </button>
-                          )}
-
-                        {canCreateTournament && (!myLeague || !myLeague.includesAllTournaments) && (
+                        {canCreateTournament && (
                           <button
                             type="button"
                             onClick={() => {
@@ -2599,89 +2500,50 @@ export const DesignPage: React.FC = () => {
 
                     {reqType === 'new_league' && (
                       <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                        <div className="font-display text-sm font-bold text-[#0b2341]">
-                          2. Choose Organization Coverage
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() => setNewLeagueIncludesAllAccess(false)}
-                            className={`p-3 rounded-xl border text-left transition-colors ${
-                              !newLeagueIncludesAllAccess
-                                ? 'border-[#0b2341] bg-white ring-2 ring-[#0b2341]/15'
-                                : 'border-slate-200 bg-white/70 hover:border-slate-300'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-slate-900">Solo Org License</span>
-                              <span className="font-mono tabular-nums font-bold text-[#0b2341]">
-                                {formatCurrencyCents(
-                                  billingConfig.defaultAnnualFeeCents,
-                                  billingConfig.currency
-                                )}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-slate-600 mt-1">
-                              Lower{' '}
-                              {formatCurrencyCents(
-                                billingConfig.defaultPerTournamentFeeCents,
-                                billingConfig.currency
-                              )}{' '}
-                              per-event code for member hosts.
-                            </p>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setNewLeagueIncludesAllAccess(true);
-                              setNewLeagueCredits(0);
-                            }}
-                            className={`p-3 rounded-xl border text-left transition-colors ${
-                              newLeagueIncludesAllAccess
-                                ? 'border-[#0b2341] bg-white ring-2 ring-[#0b2341]/15'
-                                : 'border-slate-200 bg-white/70 hover:border-slate-300'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-slate-900">+ All-Tournaments</span>
-                              <span className="font-mono tabular-nums font-bold text-emerald-700">
-                                {formatCurrencyCents(
-                                  billingConfig.defaultAnnualFeeCents +
-                                    billingConfig.defaultAllAccessFeeCents,
-                                  billingConfig.currency
-                                )}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-slate-600 mt-1">
-                              Unlimited $0/event tournaments across your league all year.
-                            </p>
-                          </button>
-                        </div>
-
-                        {!newLeagueIncludesAllAccess && (
-                          <div>
-                            <label className="font-semibold text-slate-700 block mb-1">
-                              Optional Prepaid Event Credits
-                            </label>
-                            <div className="grid grid-cols-4 gap-2">
-                              {[0, 5, 10, 25].map((pack) => (
-                                <button
-                                  key={pack}
-                                  type="button"
-                                  onClick={() => setNewLeagueCredits(pack)}
-                                  className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold transition-colors ${
-                                    newLeagueCredits === pack
-                                      ? 'border-[#0b2341] bg-[#0b2341] text-white'
-                                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                                  }`}
-                                >
-                                  {pack === 0 ? 'None' : `+${pack} Events`}
-                                </button>
-                              ))}
-                            </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="font-display text-sm font-bold text-[#0b2341]">
+                            2. Annual Organization License &amp; Optional Credits
                           </div>
-                        )}
+                          <span className="font-mono tabular-nums font-bold text-[#0b2341]">
+                            {formatCurrencyCents(
+                              billingConfig.defaultAnnualFeeCents,
+                              billingConfig.currency
+                            )}
+                            /yr
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600">
+                          Includes annual organization access. Member tournaments pay the lower{' '}
+                          <span className="font-mono font-semibold text-slate-800">
+                            {formatCurrencyCents(
+                              billingConfig.defaultPerTournamentFeeCents,
+                              billingConfig.currency
+                            )}
+                          </span>{' '}
+                          per-event rate (or use prepaid organization credits below).
+                        </p>
+
+                        <div>
+                          <label className="font-semibold text-slate-700 block mb-1">
+                            Optional Prepaid Event Credits
+                          </label>
+                          <div className="grid grid-cols-4 gap-2">
+                            {[0, 5, 10, 25].map((pack) => (
+                              <button
+                                key={pack}
+                                type="button"
+                                onClick={() => setNewLeagueCredits(pack)}
+                                className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold transition-colors ${
+                                  newLeagueCredits === pack
+                                    ? 'border-[#0b2341] bg-[#0b2341] text-white'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                {pack === 0 ? 'None' : `+${pack} Events`}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       </div>
                     )}
 
@@ -2900,11 +2762,7 @@ export const DesignPage: React.FC = () => {
                               : reqType === 'organizer_unlock'
                               ? 'Org Code Rate'
                               : reqType === 'new_league'
-                              ? newLeagueIncludesAllAccess
-                                ? 'Annual Org + All Access'
-                                : 'Annual Org (Solo)'
-                              : reqType === 'upgrade_all_access'
-                              ? 'All-Tournaments Upgrade'
+                              ? 'Annual Org License'
                               : reqType === 'annual_renewal'
                               ? 'Annual License Renewal'
                               : reqType === 'invoice_payment'
@@ -2921,9 +2779,7 @@ export const DesignPage: React.FC = () => {
                               : reqType === 'organizer_unlock'
                               ? `${unlockCreditsCount} Event${unlockCreditsCount > 1 ? 's' : ''}`
                               : reqType === 'new_league'
-                              ? newLeagueIncludesAllAccess
-                                ? '1 Year · Unlimited'
-                                : `1 Year${newLeagueCredits > 0 ? ` + ${newLeagueCredits} events` : ''}`
+                              ? `1 Year${newLeagueCredits > 0 ? ` + ${newLeagueCredits} events` : ''}`
                               : reqType === 'credit_pack'
                               ? `${reqCreditsPack} Events`
                               : '1 Year'}
@@ -3064,10 +2920,8 @@ export const DesignPage: React.FC = () => {
                                     })`
                                   : req.requestType === 'organizer_unlock'
                                   ? `Creation Unlock${req.licenseCode ? ` (${req.licenseCode})` : ''}`
-                                  : req.requestType === 'upgrade_all_access'
-                                  ? 'All-Tournaments Access Upgrade'
                                   : req.requestType === 'new_league'
-                                  ? `Org License${req.includesAllTournaments ? ' + All-Tournaments' : ' (Solo)'}`
+                                  ? 'Annual Org License'
                                   : `Request: ${req.requestType.replace(/_/g, ' ')}`}
                               </div>
                               <div className="text-[11px] text-slate-500">

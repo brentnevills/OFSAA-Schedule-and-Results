@@ -7,10 +7,10 @@ import {
 import { formatCurrencyCents } from '../types/billing';
 import { ScoreBoxMark } from './ScoreBoxBrand';
 import { ArrowRight, Check, CreditCard, Mail, ShieldCheck, Trophy } from 'lucide-react';
-import heroArenaImg from '../assets/images/tournament_arena_hero_1796248374597.jpg';
-import courtsideTabletImg from '../assets/images/courtside_live_tablet_1796248375486.jpg';
-import teamHuddleImg from '../assets/images/varsity_team_huddle_1796248375714.jpg';
-import trophyCourtImg from '../assets/images/championship_trophy_court_1796248376143.jpg';
+import heroArenaImg from '../assets/images/stock_arena_hero.jpg';
+import courtsideTabletImg from '../assets/images/stock_courtside_tablet.jpg';
+import teamHuddleImg from '../assets/images/stock_team_huddle.jpg';
+import championshipWinImg from '../assets/images/stock_championship_win.jpg';
 
 interface EditorialPhotoProps {
   src: string;
@@ -99,8 +99,6 @@ export const HomePage: React.FC = () => {
     openSiteAdminSettings,
   } = useTournament();
 
-  const [orgTierChoice, setOrgTierChoice] = useState<'solo' | 'all_access'>('all_access');
-
   const scrollToId = (id: string) => {
     const el = document.getElementById(id);
     if (el) {
@@ -114,11 +112,8 @@ export const HomePage: React.FC = () => {
   const perEventCodeFeeCents =
     billingConfig.defaultPerTournamentFeeCents ??
     DEFAULT_BILLING_CONFIG.defaultPerTournamentFeeCents;
-  const annualSoloFeeCents =
+  const annualOrgFeeCents =
     billingConfig.defaultAnnualFeeCents ?? DEFAULT_BILLING_CONFIG.defaultAnnualFeeCents;
-  const allAccessAddonCents =
-    billingConfig.defaultAllAccessFeeCents ?? DEFAULT_BILLING_CONFIG.defaultAllAccessFeeCents;
-  const annualAllAccessFeeCents = annualSoloFeeCents + allAccessAddonCents;
 
   const brandName = siteDefaults.hubTitle?.trim() || 'ScoreBox';
 
@@ -243,7 +238,7 @@ export const HomePage: React.FC = () => {
             <div className="lg:col-span-6 flex">
               <EditorialPhoto
                 src={heroArenaImg}
-                alt="Championship court and bleachers inside an athletic arena"
+                alt="Packed indoor athletic arena during a championship volleyball match"
                 aspectClass="aspect-16/10 lg:aspect-auto lg:min-h-[380px] lg:h-full"
                 fallbackTitle="ScoreBox Live Championships"
                 fallbackSubtitle="Pools, brackets, court assignments, and instant spectator scoreboards."
@@ -295,7 +290,7 @@ export const HomePage: React.FC = () => {
               <article className="space-y-3">
                 <EditorialPhoto
                   src={courtsideTabletImg}
-                  alt="Scorekeeper entering match scores on a courtside tablet"
+                  alt="Mounted courtside tablets on the official referee stand beside the net"
                   aspectClass="aspect-4/3"
                   fallbackTitle="Courtside Live Scoring"
                   fallbackSubtitle="Submit sets individually or mark final matches with automatic bracket advancement."
@@ -311,7 +306,7 @@ export const HomePage: React.FC = () => {
               <article className="space-y-3">
                 <EditorialPhoto
                   src={teamHuddleImg}
-                  alt="Coaches and athletes checking standings on mobile devices"
+                  alt="Coach addressing volleyball athletes in a gymnasium huddle with spectators nearby"
                   aspectClass="aspect-4/3"
                   fallbackTitle="Spectator Live Links"
                   fallbackSubtitle="Zero-login mobile access for coaches, athletes, and families."
@@ -326,8 +321,8 @@ export const HomePage: React.FC = () => {
 
               <article className="space-y-3">
                 <EditorialPhoto
-                  src={trophyCourtImg}
-                  alt="Championship trophy ready on center court"
+                  src={championshipWinImg}
+                  alt="Athletes celebrating a championship final victory on center court"
                   aspectClass="aspect-4/3"
                   fallbackTitle="Ranked Tiebreakers"
                   fallbackSubtitle="Automatic OFSAA/FIVB or custom ranked tiebreaker resolution."
@@ -498,47 +493,16 @@ export const HomePage: React.FC = () => {
                   </div>
                   <h3 className="font-display text-xl font-bold">Annual Organization License</h3>
 
-                  <div className="inline-flex rounded-lg bg-white/10 p-1 w-full">
-                    <button
-                      type="button"
-                      onClick={() => setOrgTierChoice('solo')}
-                      className={`flex-1 py-1.5 px-2.5 rounded-md text-xs font-bold transition-colors whitespace-nowrap ${
-                        orgTierChoice === 'solo'
-                          ? 'bg-white text-[#0b2341]'
-                          : 'text-slate-200 hover:text-white'
-                      }`}
-                    >
-                      Solo License
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setOrgTierChoice('all_access')}
-                      className={`flex-1 py-1.5 px-2.5 rounded-md text-xs font-bold transition-colors whitespace-nowrap ${
-                        orgTierChoice === 'all_access'
-                          ? 'bg-white text-[#0b2341]'
-                          : 'text-slate-200 hover:text-white'
-                      }`}
-                    >
-                      All-Tournaments
-                    </button>
-                  </div>
-
                   <div className="flex items-baseline gap-1.5 pt-1">
                     <span className="font-mono tabular-nums text-3xl font-extrabold">
-                      {formatCurrencyCents(
-                        orgTierChoice === 'all_access'
-                          ? annualAllAccessFeeCents
-                          : annualSoloFeeCents,
-                        billingConfig.currency
-                      )}
+                      {formatCurrencyCents(annualOrgFeeCents, billingConfig.currency)}
                     </span>
                     <span className="text-xs text-slate-300">/ year</span>
                   </div>
 
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    {orgTierChoice === 'all_access'
-                      ? `Includes ${formatCurrencyCents(annualSoloFeeCents, billingConfig.currency)} license + ${formatCurrencyCents(allAccessAddonCents, billingConfig.currency)} add-on. Every tournament in your organization gets $0 access.`
-                      : `Base organization license. Each individual tournament still pays the ${formatCurrencyCents(perEventCodeFeeCents, billingConfig.currency)} member rate.`}
+                    Annual organization license. Each individual tournament still pays the{' '}
+                    {formatCurrencyCents(perEventCodeFeeCents, billingConfig.currency)} member rate.
                   </p>
                 </div>
 
@@ -546,9 +510,9 @@ export const HomePage: React.FC = () => {
                   <li className="flex items-start gap-2">
                     <Check className="w-3.5 h-3.5 text-sky-400 shrink-0 mt-0.5" />
                     <span>
-                      {orgTierChoice === 'all_access'
-                        ? '$0 per-event fees across all organization tournaments'
-                        : `Member rate of ${formatCurrencyCents(perEventCodeFeeCents, billingConfig.currency)} per tournament`}
+                      Member rate of{' '}
+                      {formatCurrencyCents(perEventCodeFeeCents, billingConfig.currency)} per
+                      tournament
                     </span>
                   </li>
                   <li className="flex items-start gap-2">
@@ -559,17 +523,10 @@ export const HomePage: React.FC = () => {
 
                 <button
                   type="button"
-                  onClick={() =>
-                    openStudioSection(
-                      'billing',
-                      orgTierChoice === 'all_access' ? 'new_league_all_access' : 'new_league_solo'
-                    )
-                  }
+                  onClick={() => openStudioSection('billing', 'new_league')}
                   className="w-full py-2.5 px-4 rounded-lg bg-white hover:bg-slate-100 text-[#0b2341] text-xs font-bold transition-colors whitespace-nowrap"
                 >
-                  {orgTierChoice === 'all_access'
-                    ? 'License All-Tournaments Org'
-                    : 'License Organization (Solo)'}
+                  License Organization
                 </button>
               </div>
             </div>

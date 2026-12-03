@@ -125,12 +125,10 @@ export type HomeViewMode = 'hub' | 'design' | 'site-admin';
 export type DesignPlanTarget =
   | 'individual_tournament'
   | 'organizer_unlock'
-  | 'new_league_solo'
-  | 'new_league_all_access';
+  | 'new_league';
 
 export const DEFAULT_BILLING_CONFIG: BillingConfigSettings = {
   defaultAnnualFeeCents: 25000,
-  defaultAllAccessFeeCents: 25000,
   defaultPerTournamentFeeCents: 2500,
   defaultIndividualTournamentFeeCents: 5000,
   currency: 'CAD',
@@ -383,7 +381,6 @@ interface TournamentContextType {
     leagueId?: string;
     leagueName: string;
     licenseCode?: string;
-    includesAllTournaments?: boolean;
     creditsRequested: number;
     amountCents: number;
     paymentMethod: BillingRequestPaymentMethod;
@@ -403,7 +400,6 @@ interface TournamentContextType {
     leagueId?: string;
     leagueName: string;
     licenseCode?: string;
-    includesAllTournaments?: boolean;
     creditsCount: number;
     amountCents: number;
     description?: string;
@@ -1524,20 +1520,12 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         if ((myCreatorRecord?.tournamentCredits ?? 0) >= 1) return null;
         return `${myLeague.name} annual license expired on ${myLeague.licenseExpiresAt}. Renew the annual license or pay per tournament.`;
       }
-      if (myLeague.includesAllTournaments) {
-        return null;
-      }
       if ((myCreatorRecord?.tournamentCredits ?? 0) >= 1) return null;
       if (myLeague.billingModel === 'credits' && myLeague.tournamentCredits < 1) {
-        const addonCents =
-          myLeague.allAccessFeeCents ?? billingConfig.defaultAllAccessFeeCents;
-        return `${myLeague.name} holds a Solo Organization License — each tournament requires paying the ${formatCurrencyCents(
+        return `${myLeague.name} holds an Organization License — each tournament requires paying the ${formatCurrencyCents(
           myLeague.perTournamentFeeCents,
           billingConfig.currency
-        )} per-tournament fee (0 credits left). Buy tournament credits, enter a licensing code, or add All-Tournaments Access (+${formatCurrencyCents(
-          addonCents,
-          billingConfig.currency
-        )}).`;
+        )} per-tournament fee (0 credits left). Buy tournament credits or enter a licensing code.`;
       }
       return null;
     }
@@ -1571,7 +1559,6 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     billingConfig.enforceLicensing,
     billingConfig.defaultPerTournamentFeeCents,
     billingConfig.defaultIndividualTournamentFeeCents,
-    billingConfig.defaultAllAccessFeeCents,
     billingConfig.currency,
     myLeague,
   ]);
@@ -1802,10 +1789,6 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               typeof b.defaultAnnualFeeCents === 'number' && b.defaultAnnualFeeCents >= 0
                 ? b.defaultAnnualFeeCents
                 : DEFAULT_BILLING_CONFIG.defaultAnnualFeeCents,
-            defaultAllAccessFeeCents:
-              typeof b.defaultAllAccessFeeCents === 'number' && b.defaultAllAccessFeeCents >= 0
-                ? b.defaultAllAccessFeeCents
-                : DEFAULT_BILLING_CONFIG.defaultAllAccessFeeCents,
             defaultPerTournamentFeeCents:
               typeof b.defaultPerTournamentFeeCents === 'number' &&
               b.defaultPerTournamentFeeCents >= 0
@@ -1973,12 +1956,28 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         () => {}
       );
 
+      const sanitizeLeagueRecord = (raw: Record<string, unknown>): LeagueOrganization => {
+        const clean = { ...raw };
+        delete clean.includesAllTournaments;
+        delete clean.allAccessFeeCents;
+        return clean as unknown as LeagueOrganization;
+      };
+
+      const sanitizeBillingRequestRecord = (raw: Record<string, unknown>): BillingRequest => {
+        const clean = { ...raw };
+        delete clean.includesAllTournaments;
+        if ((clean.requestType as string) === 'upgrade_all_access') {
+          clean.requestType = 'annual_renewal';
+        }
+        return clean as unknown as BillingRequest;
+      };
+
       const unsubLeagues = onSnapshot(
         query(collection(db, 'leagues')),
         (snap) => {
           if (!isMountedRef.current) return;
           const list = snap.docs
-            .map((d) => d.data() as LeagueOrganization)
+            .map((d) => sanitizeLeagueRecord(d.data() as Record<string, unknown>))
             .sort((a, b) => a.name.localeCompare(b.name));
           setLeagues(list);
           setBillingControlError(null);
@@ -2010,7 +2009,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         (snap) => {
           if (!isMountedRef.current) return;
           const list = snap.docs
-            .map((d) => d.data() as BillingRequest)
+            .map((d) => sanitizeBillingRequestRecord(d.data() as Record<string, unknown>))
             .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
           setBillingRequests(list);
         },
@@ -2031,7 +2030,14 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           doc(db, 'leagues', myCreatorRecord.leagueId),
           (snap) => {
             if (!isMountedRef.current) return;
-            setLeagues(snap.exists() ? [snap.data() as LeagueOrganization] : []);
+            if (snap.exists()) {
+              const raw = { ...(snap.data() as Record<string, unknown>) };
+              delete raw.includesAllTournaments;
+              delete raw.allAccessFeeCents;
+              setLeagues([raw as unknown as LeagueOrganization]);
+            } else {
+              setLeagues([]);
+            }
           },
           () => {
             if (isMountedRef.current) setLeagues([]);
@@ -2042,7 +2048,14 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           query(collection(db, 'leagues'), where('contactEmail', '==', userEmailLower)),
           (snap) => {
             if (!isMountedRef.current) return;
-            setLeagues(snap.docs.map((d) => d.data() as LeagueOrganization));
+            setLeagues(
+              snap.docs.map((d) => {
+                const raw = { ...(d.data() as Record<string, unknown>) };
+                delete raw.includesAllTournaments;
+                delete raw.allAccessFeeCents;
+                return raw as unknown as LeagueOrganization;
+              })
+            );
           },
           () => {
             if (isMountedRef.current) setLeagues([]);
@@ -2700,15 +2713,8 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const hasPersonalCredits = (latestCreatorRecord?.tournamentCredits ?? 0) >= 1;
         const hasUnlimited = Boolean(latestCreatorRecord?.unlimitedAccess);
         const todayStr = nowIso.slice(0, 10);
-        const leagueValidAndAllAccess = Boolean(
-          activeLeagueForBilling &&
-            activeLeagueForBilling.licenseStatus === 'active' &&
-            (!activeLeagueForBilling.licenseExpiresAt ||
-              activeLeagueForBilling.licenseExpiresAt >= todayStr) &&
-            activeLeagueForBilling.includesAllTournaments
-        );
 
-        if (enforceLic && !hasPersonalCredits && !hasUnlimited && !leagueValidAndAllAccess) {
+        if (enforceLic && !hasPersonalCredits && !hasUnlimited) {
           if (!activeLeagueForBilling) {
             throw new Error(
               `You have 0 tournament credits remaining. Purchase an Individual Pass (${formatCurrencyCents(
@@ -2734,15 +2740,14 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             );
           }
           if (
-            !activeLeagueForBilling.includesAllTournaments &&
             activeLeagueForBilling.billingModel === 'credits' &&
             activeLeagueForBilling.tournamentCredits < 1
           ) {
             throw new Error(
-              `${activeLeagueForBilling.name} holds a Solo License and has 0 tournament credits left. Each tournament must pay ${formatCurrencyCents(
+              `${activeLeagueForBilling.name} has 0 tournament credits left. Each tournament must pay ${formatCurrencyCents(
                 activeLeagueForBilling.perTournamentFeeCents,
                 billingConfig.currency
-              )}, or upgrade the organization to All-Tournaments Access.`
+              )} or purchase tournament credits.`
             );
           }
         }
@@ -2796,21 +2801,11 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const ledgerId = `tfee_${newId}_${Date.now().toString(36)}`.slice(0, 120);
     const useLeague = activeLeagueForBilling;
-    const todayForLeague = nowIso.slice(0, 10);
-    const leagueCoversAll = Boolean(
-      !callerIsSuperAdmin &&
-        useLeague &&
-        useLeague.licenseStatus === 'active' &&
-        (!useLeague.licenseExpiresAt || useLeague.licenseExpiresAt >= todayForLeague) &&
-        useLeague.includesAllTournaments
-    );
     const consumePersonalCredit =
       !callerIsSuperAdmin &&
-      !leagueCoversAll &&
       (latestCreatorRecord?.tournamentCredits ?? 0) >= 1;
     const consumeLeagueCredit =
       !callerIsSuperAdmin &&
-      !leagueCoversAll &&
       !consumePersonalCredit &&
       Boolean(
         useLeague &&
@@ -2832,25 +2827,6 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             leagueName: 'Main Site Admin',
             entryType: 'tournament_fee',
             description: `Tournament created by Site Admin: ${sanitizedBase.name}`.slice(0, 240),
-            tournamentId: newId,
-            tournamentName: sanitizedBase.name.slice(0, 200),
-            creatorEmail: ownerEmailLower,
-            amountCents: 0,
-            currency: billingConfig.currency,
-            status: 'waived',
-            paymentMethod: 'manual',
-            createdAt: nowIso,
-          }
-        : leagueCoversAll && useLeague
-        ? {
-            id: ledgerId,
-            leagueId: useLeague.id,
-            leagueName: useLeague.name,
-            entryType: 'tournament_fee',
-            description: `Tournament covered (${useLeague.shortCode} All-Tournaments Access): ${sanitizedBase.name}`.slice(
-              0,
-              240
-            ),
             tournamentId: newId,
             tournamentName: sanitizedBase.name.slice(0, 200),
             creatorEmail: ownerEmailLower,
@@ -2909,12 +2885,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
 
       if (useLeague && useLeague.licenseStatus === 'active' && !callerIsSuperAdmin) {
-        if (leagueCoversAll) {
-          batch.update(doc(db, 'leagues', useLeague.id), {
-            tournamentsCreatedCount: useLeague.tournamentsCreatedCount + 1,
-            updatedAt: nowIso,
-          });
-        } else if (consumeLeagueCredit) {
+        if (consumeLeagueCredit) {
           batch.update(doc(db, 'leagues', useLeague.id), {
             tournamentCredits: Math.max(0, useLeague.tournamentCredits - 1),
             tournamentsCreatedCount: useLeague.tournamentsCreatedCount + 1,
@@ -3677,10 +3648,6 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
     const payload: BillingConfigSettings = {
       defaultAnnualFeeCents: Math.max(0, Math.min(100_000_000, Math.round(next.defaultAnnualFeeCents))),
-      defaultAllAccessFeeCents: Math.max(
-        0,
-        Math.min(100_000_000, Math.round(next.defaultAllAccessFeeCents))
-      ),
       defaultPerTournamentFeeCents: Math.max(
         0,
         Math.min(10_000_000, Math.round(next.defaultPerTournamentFeeCents))
@@ -3928,18 +3895,6 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         input.annualFeePaid !== undefined
           ? input.annualFeePaid
           : existingLeague?.annualFeePaid ?? true,
-      includesAllTournaments:
-        input.includesAllTournaments !== undefined
-          ? Boolean(input.includesAllTournaments)
-          : Boolean(existingLeague?.includesAllTournaments),
-      allAccessFeeCents: Math.max(
-        0,
-        Math.round(
-          input.allAccessFeeCents !== undefined
-            ? input.allAccessFeeCents
-            : existingLeague?.allAccessFeeCents ?? billingConfig.defaultAllAccessFeeCents
-        )
-      ),
       perTournamentFeeCents: Math.max(
         0,
         Math.round(
@@ -3980,9 +3935,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       batch.set(doc(db, 'leagues', leagueId), payload);
 
       // If creating a new paid/active league, record annual license entry in ledger
-      const initialLicenseTotalCents =
-        payload.annualFeeCents +
-        (payload.includesAllTournaments ? payload.allAccessFeeCents || 0 : 0);
+      const initialLicenseTotalCents = payload.annualFeeCents;
       if (!existingLeague && initialLicenseTotalCents > 0) {
         const ledgerId = `lic_${leagueId}_${Date.now().toString(36)}`.slice(0, 120);
         const ledgerEntry: BillingLedgerEntry = {
@@ -3990,9 +3943,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           leagueId,
           leagueName: payload.name,
           entryType: 'annual_license',
-          description: `Annual Organization License${
-            payload.includesAllTournaments ? ' + All-Tournaments Access' : ' (Solo)'
-          } (${payload.shortCode} · ${payload.licenseStartsAt} to ${payload.licenseExpiresAt})`.slice(
+          description: `Annual Organization License (${payload.shortCode} · ${payload.licenseStartsAt} to ${payload.licenseExpiresAt})`.slice(
             0,
             240
           ),
@@ -4040,11 +3991,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     nextExpiry.setFullYear(nextExpiry.getFullYear() + 1);
     const nextExpiryStr = nextExpiry.toISOString().slice(0, 10);
 
-    const defaultRenewalCents =
-      target.annualFeeCents +
-      (target.includesAllTournaments
-        ? target.allAccessFeeCents ?? billingConfig.defaultAllAccessFeeCents
-        : 0);
+    const defaultRenewalCents = target.annualFeeCents;
     const amountCents =
       options?.amountCents !== undefined
         ? Math.max(0, Math.round(options.amountCents))
@@ -4066,9 +4013,10 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       leagueId: target.id,
       leagueName: target.name,
       entryType: 'annual_license',
-      description: `Annual License Renewal${
-        target.includesAllTournaments ? ' + All-Tournaments Access' : ' (Solo)'
-      } (${target.shortCode} · valid until ${nextExpiryStr})`.slice(0, 240),
+      description: `Annual License Renewal (${target.shortCode} · valid until ${nextExpiryStr})`.slice(
+        0,
+        240
+      ),
       creatorEmail: target.contactEmail,
       amountCents,
       currency: billingConfig.currency,
@@ -4420,7 +4368,6 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     leagueId?: string;
     leagueName: string;
     licenseCode?: string;
-    includesAllTournaments?: boolean;
     creditsRequested: number;
     amountCents: number;
     paymentMethod: BillingRequestPaymentMethod;
@@ -4449,9 +4396,6 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       leagueName: cleanLeagueName,
       ...(cleanLicenseCode ? { licenseCode: cleanLicenseCode } : {}),
       requestType: input.requestType,
-      ...(input.includesAllTournaments !== undefined
-        ? { includesAllTournaments: Boolean(input.includesAllTournaments) }
-        : {}),
       creditsRequested: Math.max(0, Math.min(10000, Math.round(input.creditsRequested || 0))),
       amountCents: Math.max(0, Math.min(100_000_000, Math.round(input.amountCents || 0))),
       currency: billingConfig.currency,
@@ -4611,10 +4555,8 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           licenseExpiresAt: expiryStr,
           annualFeeCents: billingConfig.defaultAnnualFeeCents,
           annualFeePaid: true,
-          includesAllTournaments: Boolean(req.includesAllTournaments),
-          allAccessFeeCents: billingConfig.defaultAllAccessFeeCents,
           perTournamentFeeCents: billingConfig.defaultPerTournamentFeeCents,
-          tournamentCredits: req.includesAllTournaments ? 0 : req.creditsRequested,
+          tournamentCredits: req.creditsRequested,
           tournamentsCreatedCount: 0,
           unbilledFeesCents: 0,
           createdAt: nowIso,
@@ -4656,16 +4598,9 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           nextLeague.licenseStartsAt =
             targetLeague.licenseExpiresAt > todayStr ? targetLeague.licenseStartsAt : todayStr;
           nextLeague.licenseExpiresAt = nextYr.toISOString().slice(0, 10);
-          if (req.includesAllTournaments !== undefined) {
-            nextLeague.includesAllTournaments = Boolean(req.includesAllTournaments);
-          }
-          if (req.creditsRequested > 0 && !nextLeague.includesAllTournaments) {
+          if (req.creditsRequested > 0) {
             nextLeague.tournamentCredits = targetLeague.tournamentCredits + req.creditsRequested;
           }
-        } else if (req.requestType === 'upgrade_all_access') {
-          nextLeague.includesAllTournaments = true;
-          nextLeague.licenseStatus = 'active';
-          nextLeague.annualFeePaid = true;
         } else if (req.requestType === 'credit_pack') {
           nextLeague.tournamentCredits =
             targetLeague.tournamentCredits + Math.max(0, req.creditsRequested);
@@ -4700,9 +4635,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       const ledgerId = `req_${requestId}_${Date.now().toString(36)}`.slice(0, 120);
       const entryType: BillingLedgerEntry['entryType'] =
-        req.requestType === 'annual_renewal' ||
-        req.requestType === 'new_league' ||
-        req.requestType === 'upgrade_all_access'
+        req.requestType === 'annual_renewal' || req.requestType === 'new_league'
           ? 'annual_license'
           : req.requestType === 'credit_pack' || req.requestType === 'individual_tournament'
           ? 'credit_pack'
@@ -4715,12 +4648,8 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             }, No Org License)`
           : req.requestType === 'organizer_unlock'
           ? `Organizer Access Unlock${req.licenseCode ? ` · Code ${req.licenseCode}` : ''}`
-          : req.requestType === 'upgrade_all_access'
-          ? `Upgraded to All-Tournaments Access (${req.leagueName})`
           : req.requestType === 'new_league' || req.requestType === 'annual_renewal'
-          ? `Approved ${req.requestType.replace(/_/g, ' ')}${
-              req.includesAllTournaments ? ' + All-Tournaments Access' : ' (Solo License)'
-            } (${req.leagueName})${
+          ? `Approved ${req.requestType.replace(/_/g, ' ')} (${req.leagueName})${
               req.creditsRequested > 0 ? ` + ${req.creditsRequested} credits` : ''
             }`
           : `Approved ${req.requestType.replace(/_/g, ' ')} (${req.leagueName})${
@@ -4768,7 +4697,6 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     leagueId?: string;
     leagueName: string;
     licenseCode?: string;
-    includesAllTournaments?: boolean;
     creditsCount: number;
     amountCents: number;
     description?: string;
@@ -4791,9 +4719,6 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           leagueId: input.leagueId || '',
           leagueName: input.leagueName,
           licenseCode: input.licenseCode || '',
-          ...(input.includesAllTournaments !== undefined
-            ? { includesAllTournaments: Boolean(input.includesAllTournaments) }
-            : {}),
           creditsCount: input.creditsCount,
           amountCents: input.amountCents,
           currency: billingConfig.currency,
@@ -4860,18 +4785,11 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const leagueName = meta.leagueName || myLeague?.name || 'Organizer Creation Pass';
         const leagueId = meta.leagueId || myLeague?.id;
         const licenseCode = meta.licenseCode || '';
-        const metaAllAccess =
-          meta.includesAllTournaments === 'true'
-            ? true
-            : meta.includesAllTournaments === 'false'
-            ? false
-            : undefined;
         const submitRes = await submitBillingRequest({
           requestType: reqType,
           leagueId,
           leagueName,
           licenseCode,
-          ...(metaAllAccess !== undefined ? { includesAllTournaments: metaAllAccess } : {}),
           creditsRequested,
           amountCents: data.amountTotal || 0,
           paymentMethod: 'stripe',
