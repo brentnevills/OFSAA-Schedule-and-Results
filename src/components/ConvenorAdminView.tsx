@@ -225,7 +225,8 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
   const [newMatchDay, setNewMatchDay] = useState<number>(1);
   const [newMatchTime, setNewMatchTime] = useState<string>('9:00 AM');
   const [newMatchCourt, setNewMatchCourt] = useState<string>(tournament.venues[0] || 'Court 1');
-  const [newMatchBestOf, setNewMatchBestOf] = useState<3 | 5>(3);
+  const [newMatchBestOf, setNewMatchBestOf] = useState<1 | 3 | 5>(3);
+  const [newMatchChallengeRank, setNewMatchChallengeRank] = useState<number>(2);
   const [newMatchTeam1, setNewMatchTeam1] = useState<string>(tournament.teams[0]?.id || 'TBD');
   const [newMatchTeam2, setNewMatchTeam2] = useState<string>(tournament.teams[1]?.id || 'TBD');
   const [isAddingMatch, setIsAddingMatch] = useState(false);
@@ -415,22 +416,28 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
     e.preventDefault();
     setIsAddingMatch(true);
     try {
+      const isChallenge = newMatchStage === 'tiebreaker_playoff';
+      const cleanedPool =
+        newMatchStage === 'pool' || newMatchStage === 'repool' || isChallenge
+          ? newMatchPool.trim() || 'A'
+          : undefined;
+      const defaultChallengeName = isChallenge
+        ? `Pool ${cleanedPool} · Rank #${newMatchChallengeRank} 15-Pt Challenge`
+        : undefined;
       await addCustomMatch({
         stage: newMatchStage,
-        pool:
-          newMatchStage === 'pool' || newMatchStage === 'repool'
-            ? newMatchPool.trim() || 'A'
-            : undefined,
-        name: newMatchName.trim() || undefined,
+        pool: cleanedPool,
+        name: newMatchName.trim() || defaultChallengeName,
         day: newMatchDay,
         time: newMatchTime.trim() || '9:00 AM',
         court: newMatchCourt.trim() || courtList[0] || 'Court 1',
         team1Id: newMatchTeam1,
         team2Id: newMatchTeam2,
         bestOf: newMatchBestOf,
+        ...(isChallenge ? { challengeTargetRank: newMatchChallengeRank, challengeStage: 'pool' as const } : {}),
         bracketSide: newMatchStage.startsWith('consolation')
           ? 'consolation'
-          : newMatchStage !== 'pool' && newMatchStage !== 'repool'
+          : newMatchStage !== 'pool' && newMatchStage !== 'repool' && !isChallenge
           ? 'championship'
           : undefined,
       });
@@ -1214,12 +1221,20 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
                         <label className="font-bold text-slate-600 block mb-1">Stage / Type</label>
                         <select
                           value={newMatchStage}
-                          onChange={(e) => setNewMatchStage(e.target.value as MatchStage)}
+                          onChange={(e) => {
+                            const nextStage = e.target.value as MatchStage;
+                            setNewMatchStage(nextStage);
+                            if (nextStage === 'tiebreaker_playoff') {
+                              setNewMatchBestOf(1);
+                            } else if (newMatchBestOf === 1) {
+                              setNewMatchBestOf(3);
+                            }
+                          }}
                           className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-semibold"
                         >
                           <option value="pool">Pool Play</option>
                           <option value="repool">Re-Pool (Stage 2)</option>
-                          <option value="tiebreaker_playoff">Tiebreaker Playoff</option>
+                          <option value="tiebreaker_playoff">15-Pt Challenge / Tiebreaker</option>
                           <option value="bracket">Playoff Bracket Match</option>
                           <option value="championship_qf">Championship QF</option>
                           <option value="championship_sf">Championship SF</option>
@@ -1228,7 +1243,9 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
                           <option value="consolation_final">Consolation Final</option>
                         </select>
                       </div>
-                      {(newMatchStage === 'pool' || newMatchStage === 'repool') && (
+                      {(newMatchStage === 'pool' ||
+                        newMatchStage === 'repool' ||
+                        newMatchStage === 'tiebreaker_playoff') && (
                         <div>
                           <label className="font-bold text-slate-600 block mb-1">Pool ID</label>
                           <input
@@ -1240,6 +1257,24 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
                           />
                         </div>
                       )}
+                      {newMatchStage === 'tiebreaker_playoff' && (
+                        <div>
+                          <label className="font-bold text-slate-600 block mb-1">
+                            Winner Earns Rank
+                          </label>
+                          <select
+                            value={newMatchChallengeRank}
+                            onChange={(e) => setNewMatchChallengeRank(Number(e.target.value))}
+                            className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-semibold"
+                          >
+                            {[1, 2, 3, 4, 5].map((r) => (
+                              <option key={r} value={r}>
+                                #{r} in Pool {newMatchPool || 'A'}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                       <div>
                         <label className="font-bold text-slate-600 block mb-1">
                           Match Title (Optional)
@@ -1248,7 +1283,7 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
                           type="text"
                           value={newMatchName}
                           onChange={(e) => setNewMatchName(e.target.value)}
-                          placeholder="e.g. Tiebreaker Playoff"
+                          placeholder="e.g. Pool A · 2nd Place 15-Pt Challenge"
                           className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5"
                         />
                       </div>
@@ -1256,9 +1291,10 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
                         <label className="font-bold text-slate-600 block mb-1">Format</label>
                         <select
                           value={newMatchBestOf}
-                          onChange={(e) => setNewMatchBestOf(Number(e.target.value) as 3 | 5)}
+                          onChange={(e) => setNewMatchBestOf(Number(e.target.value) as 1 | 3 | 5)}
                           className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-semibold"
                         >
+                          <option value={1}>1 Set to 15 (Challenge Set)</option>
                           <option value={3}>Best of 3 Sets</option>
                           <option value={5}>Best of 5 Sets</option>
                         </select>
@@ -1484,8 +1520,16 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
                       >
                         <div className="flex items-center justify-between text-[11px] text-slate-500 gap-2">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="font-bold text-t-primary bg-t-accent-soft border border-t-accent/40 px-2 py-0.5 rounded shrink-0">
-                              {m.pool
+                            <span
+                              className={`font-bold px-2 py-0.5 rounded shrink-0 ${
+                                m.stage === 'tiebreaker_playoff'
+                                  ? 'bg-amber-100 text-amber-950 border border-amber-300'
+                                  : 'text-t-primary bg-t-accent-soft border border-t-accent/40'
+                              }`}
+                            >
+                              {m.stage === 'tiebreaker_playoff'
+                                ? m.name || (m.pool ? `Pool ${m.pool} · 15-Pt Challenge` : '15-Pt Challenge')
+                                : m.pool
                                 ? `${m.stage === 'repool' ? 'Re-Pool' : 'Pool'} ${m.pool}`
                                 : m.name || m.matchNumber || m.id}
                             </span>
@@ -1962,8 +2006,16 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
                       return (
                         <tr key={m.id} className="hover:bg-slate-50/80 transition-colors">
                           <td className="py-2.5 px-4 font-bold text-slate-900">
-                            <span className="bg-t-accent-soft text-t-primary border border-t-accent/40 px-2 py-0.5 rounded text-[11px] block w-fit">
-                              {m.pool
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] block w-fit ${
+                                m.stage === 'tiebreaker_playoff'
+                                  ? 'bg-amber-100 text-amber-950 border border-amber-300'
+                                  : 'bg-t-accent-soft text-t-primary border border-t-accent/40'
+                              }`}
+                            >
+                              {m.stage === 'tiebreaker_playoff'
+                                ? m.name || (m.pool ? `Pool ${m.pool} · 15-Pt Challenge` : '15-Pt Challenge')
+                                : m.pool
                                 ? `${m.stage === 'repool' ? 'Re-Pool' : 'Pool'} ${m.pool}`
                                 : m.name || m.matchNumber || m.id}
                             </span>
@@ -2677,35 +2729,38 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
             </div>
           </div>
 
-          {/* Points System & Tiebreaker Configurator */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-              <div className="flex items-center justify-between gap-2">
+          {/* Points System & Tiebreaker Configurator (Full Width for Easy Step Scanning) */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+              <div>
                 <h3 className="text-sm font-black text-t-primary uppercase tracking-wider flex items-center gap-2">
                   <ListOrdered className="w-4 h-4 text-sky-600" />
-                  <span>Standings Points &amp; Tiebreaker Builder</span>
+                  <span>Standings Points &amp; Tiebreaker Rules</span>
                 </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Select OFSAA Default, OVA Default, or customize how pool standings and ties resolve live.
+                </p>
               </div>
-
-              <TiebreakerBuilder value={tbDraft} onChange={setTbDraft} />
-
               <button
                 type="button"
                 onClick={handleSaveTiebreakConfig}
-                className="px-4 py-2.5 bg-t-primary hover-bg-t-primary-dark text-t-primary-fg font-bold rounded-xl text-xs shadow-xs flex items-center gap-1.5"
+                className="px-4 py-2.5 bg-t-primary hover-bg-t-primary-dark text-t-primary-fg font-bold rounded-xl text-xs shadow-xs flex items-center gap-1.5 whitespace-nowrap shrink-0 self-start sm:self-auto"
               >
                 <Save className="w-4 h-4 text-t-accent" />
                 <span>Save Tiebreaker Rules</span>
               </button>
             </div>
 
-            {/* Right Column: Rules Quick Editor + Security & Co-Convenors */}
-            <div className="space-y-6">
-              {/* Quick Rules Editor */}
-              <form
-                onSubmit={handleSaveRulesInSettings}
-                className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-3 text-xs"
-              >
+            <TiebreakerBuilder value={tbDraft} onChange={setTbDraft} />
+          </div>
+
+          {/* Rules Quick Editor + Security & Co-Convenors */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            {/* Quick Rules Editor */}
+            <form
+              onSubmit={handleSaveRulesInSettings}
+              className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-3 text-xs"
+            >
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-black text-t-primary uppercase tracking-wider flex items-center gap-2">
                     <BookOpen className="w-4 h-4 text-sky-600" />
@@ -2952,7 +3007,6 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
                   </p>
                 )}
               </div>
-            </div>
           </div>
         </div>
       )}

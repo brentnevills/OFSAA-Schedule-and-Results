@@ -1,6 +1,8 @@
 export {
   DEFAULT_TIEBREAK_CONFIG,
   TIEBREAK_PRESETS,
+  cloneTiebreakPresetConfig,
+  findMatchingTiebreakPreset,
   TIEBREAK_CRITERION_META,
   TIEBREAK_SCOPE_META,
   TIEBREAK_METRIC_META,

@@ -291,6 +291,7 @@ export function formatTiebreakStepShortLabel(step: TiebreakStepConfig): string {
 }
 
 export const DEFAULT_TIEBREAK_CONFIG: TiebreakConfig = {
+  presetId: 'ofsaa_default',
   pointsSystem: 'match_wins',
   criteriaOrder: [
     'h2h_matches',
@@ -309,20 +310,31 @@ export const DEFAULT_TIEBREAK_CONFIG: TiebreakConfig = {
     { id: 'step-6-seed-in_tournament', metric: 'seed', scope: 'in_tournament' },
   ],
   allowPartialResolution: true,
+  restartOnPartial: true,
   playoffSetAdvisory: true,
 };
 
-export const TIEBREAK_PRESETS: {
+export interface TiebreakPresetDefinition {
   id: string;
   label: string;
+  shortLabel: string;
+  organization: string;
+  summary: string;
   description: string;
   config: TiebreakConfig;
-}[] = [
+}
+
+export const TIEBREAK_PRESETS: TiebreakPresetDefinition[] = [
   {
-    id: 'standard_ratio',
-    label: 'Championship Standard (Match Wins + Ratios)',
-    description: 'Match Wins primary, then H2H Matches, H2H Set Ratio, All Set Ratio, H2H Point Ratio, All Point Ratio, Seed.',
+    id: 'ofsaa_default',
+    label: 'OFSAA Default (School Championship)',
+    shortLabel: 'OFSAA Default',
+    organization: 'OFSAA',
+    summary: 'Match Wins · H2H -> H2H Sets -> Pool Sets -> H2H Pts -> Pool Pts -> Seed',
+    description:
+      'Ranked by Match Wins, then Head-to-Head Match Record, Set Ratio (In Tie & All in Pool), Point Ratio (In Tie & All in Pool), and Seed fallback with 3+ team playoff set advisory.',
     config: {
+      presetId: 'ofsaa_default',
       pointsSystem: 'match_wins',
       criteriaOrder: [
         'h2h_matches',
@@ -333,14 +345,44 @@ export const TIEBREAK_PRESETS: {
         'seed',
       ],
       allowPartialResolution: true,
+      restartOnPartial: true,
       playoffSetAdvisory: true,
+    },
+  },
+  {
+    id: 'ova_default',
+    label: 'OVA Default (Ontario Volleyball Association)',
+    shortLabel: 'OVA Default',
+    organization: 'OVA',
+    summary: 'Match Wins · H2H -> H2H Sets -> Pool Sets -> H2H Pts -> Pool Pts -> Coin Toss',
+    description:
+      'Official OVA Competition Manual protocol: Match Wins primary, sequential Match/Set/Point Ratios (no H2H restart on 3+ team partial breaks), ending with Coin Toss.',
+    config: {
+      presetId: 'ova_default',
+      pointsSystem: 'match_wins',
+      criteriaOrder: [
+        'h2h_matches',
+        'h2h_set_ratio',
+        'overall_set_ratio',
+        'h2h_point_ratio',
+        'overall_point_ratio',
+        'coin_toss',
+      ],
+      allowPartialResolution: true,
+      restartOnPartial: false,
+      playoffSetAdvisory: false,
     },
   },
   {
     id: 'usav_junior',
     label: 'USAV / Junior National (Set % & Point %)',
-    description: 'Match Wins primary, then Head-to-Head, Overall Set Win %, Overall Points % (PF/(PF+PA)), Coin Draw.',
+    shortLabel: 'USAV / Junior',
+    organization: 'USAV',
+    summary: 'Match Wins · H2H -> Overall Set % -> Overall Pt % -> H2H Pt % -> Coin Toss',
+    description:
+      'Match Wins primary, then Head-to-Head, Overall Set Win %, Overall Points % (PF/(PF+PA)), and Coin Draw.',
     config: {
+      presetId: 'usav_junior',
       pointsSystem: 'match_wins',
       criteriaOrder: [
         'h2h_matches',
@@ -350,14 +392,20 @@ export const TIEBREAK_PRESETS: {
         'coin_toss',
       ],
       allowPartialResolution: true,
+      restartOnPartial: true,
       playoffSetAdvisory: false,
     },
   },
   {
     id: 'fivb_3210',
     label: 'FIVB / Olympic 3-2-1-0 Points',
-    description: '3 pts (2-0/3-0 win), 2 pts (2-1/3-2 win), 1 pt (loss in decider), 0 pts (sweep loss), then Set Ratio & Point Ratio.',
+    shortLabel: 'FIVB 3-2-1-0',
+    organization: 'FIVB',
+    summary: '3-2-1-0 League Pts · H2H -> Pool Set Ratio -> Pool Pt Ratio -> H2H Sets -> Seed',
+    description:
+      '3 pts (2-0/3-0 win), 2 pts (2-1/3-2 win), 1 pt (loss in decider), 0 pts (sweep loss), then Set Ratio & Point Ratio.',
     config: {
+      presetId: 'fivb_3210',
       pointsSystem: 'fivb_3210',
       criteriaOrder: [
         'h2h_matches',
@@ -367,14 +415,20 @@ export const TIEBREAK_PRESETS: {
         'seed',
       ],
       allowPartialResolution: true,
+      restartOnPartial: true,
       playoffSetAdvisory: false,
     },
   },
   {
     id: 'high_school_210',
     label: 'High School / Club 2-1-0 Points',
-    description: '2 pts per Win, 1 pt for Deciding-Set Loss, 0 pts for Sweep Loss, then H2H, H2H Set Ratio, Overall Point Ratio.',
+    shortLabel: 'Club 2-1-0',
+    organization: 'Club / HS',
+    summary: '2-1-0 League Pts · H2H -> H2H Sets -> Pool Sets -> Pool Pts -> Seed',
+    description:
+      '2 pts per Win, 1 pt for Deciding-Set Loss, 0 pts for Sweep Loss, then H2H, H2H Set Ratio, Overall Point Ratio.',
     config: {
+      presetId: 'high_school_210',
       pointsSystem: 'standard_210',
       criteriaOrder: [
         'h2h_matches',
@@ -384,14 +438,20 @@ export const TIEBREAK_PRESETS: {
         'seed',
       ],
       allowPartialResolution: true,
+      restartOnPartial: true,
       playoffSetAdvisory: true,
     },
   },
   {
     id: 'set_bonus_festival',
     label: 'Set-Bonus Scoring (1/Set + 1 Win Bonus)',
-    description: 'Every set counts: 1 pt per Set Won + 1 bonus pt per Match Win, then H2H, Set %, and Point Diff.',
+    shortLabel: 'Set Bonus',
+    organization: 'Festival',
+    summary: '1/Set + 1 Win · H2H -> Overall Set % -> Point +/- -> Most PF -> Seed',
+    description:
+      'Every set counts: 1 pt per Set Won + 1 bonus pt per Match Win, then H2H, Set %, and Point Diff.',
     config: {
+      presetId: 'set_bonus_festival',
       pointsSystem: 'set_bonus_pts',
       criteriaOrder: [
         'h2h_matches',
@@ -401,14 +461,20 @@ export const TIEBREAK_PRESETS: {
         'seed',
       ],
       allowPartialResolution: true,
+      restartOnPartial: true,
       playoffSetAdvisory: false,
     },
   },
   {
     id: 'point_diff',
     label: 'Differential First (+/- Sets & Points)',
-    description: 'Match Wins primary, then H2H Matches, H2H Set Diff, Overall Set Diff, H2H Point Diff, Overall Point Diff, Seed.',
+    shortLabel: 'Diff (+/-)',
+    organization: 'Custom',
+    summary: 'Match Wins · H2H -> Set +/- (In Tie & Pool) -> Point +/- -> Seed',
+    description:
+      'Match Wins primary, then H2H Matches, H2H Set Diff, Overall Set Diff, H2H Point Diff, Overall Point Diff, Seed.',
     config: {
+      presetId: 'point_diff',
       pointsSystem: 'match_wins',
       criteriaOrder: [
         'h2h_matches',
@@ -419,14 +485,20 @@ export const TIEBREAK_PRESETS: {
         'seed',
       ],
       allowPartialResolution: true,
+      restartOnPartial: true,
       playoffSetAdvisory: false,
     },
   },
   {
     id: 'most_sets_points',
     label: 'Offensive / Volume First (Sets Won -> Points For)',
-    description: 'Match Wins primary, then H2H, Most Sets Won, Fewest Sets Lost, Most Points Scored, Fewest Allowed.',
+    shortLabel: 'Volume First',
+    organization: 'Custom',
+    summary: 'Match Wins · H2H -> Most SW -> Fewest SL -> Most PF -> Fewest PA -> Seed',
+    description:
+      'Match Wins primary, then H2H, Most Sets Won, Fewest Sets Lost, Most Points Scored, Fewest Allowed.',
     config: {
+      presetId: 'most_sets_points',
       pointsSystem: 'match_wins',
       criteriaOrder: [
         'h2h_matches',
@@ -437,14 +509,20 @@ export const TIEBREAK_PRESETS: {
         'seed',
       ],
       allowPartialResolution: true,
+      restartOnPartial: true,
       playoffSetAdvisory: false,
     },
   },
   {
     id: 'win_pct',
     label: 'Win Percentage (Uneven Pool Sizes)',
-    description: 'Best when pools have unequal match counts: Win % primary, then H2H, Overall Set %, Overall Point %.',
+    shortLabel: 'Win %',
+    organization: 'Uneven Pools',
+    summary: 'Win % · H2H -> Overall Set % -> Overall Pt % -> Seed',
+    description:
+      'Best when pools have unequal match counts: Win % primary, then H2H, Overall Set %, Overall Point %.',
     config: {
+      presetId: 'win_pct',
       pointsSystem: 'win_pct',
       criteriaOrder: [
         'h2h_matches',
@@ -453,6 +531,7 @@ export const TIEBREAK_PRESETS: {
         'seed',
       ],
       allowPartialResolution: true,
+      restartOnPartial: true,
       playoffSetAdvisory: false,
     },
   },
@@ -465,6 +544,41 @@ for (const preset of TIEBREAK_PRESETS) {
       criterionKeyToStep(k, idx)
     );
   }
+}
+
+export function cloneTiebreakPresetConfig(preset: TiebreakPresetDefinition): TiebreakConfig {
+  const normalizedSteps = normalizeTiebreakSteps(preset.config);
+  return {
+    ...preset.config,
+    presetId: preset.id,
+    criteriaOrder: [...preset.config.criteriaOrder],
+    steps: normalizedSteps.map((s) => ({ ...s })),
+  };
+}
+
+export function findMatchingTiebreakPreset(
+  config?: TiebreakConfig
+): TiebreakPresetDefinition | undefined {
+  if (!config) return TIEBREAK_PRESETS[0];
+  const currentSteps = normalizeTiebreakSteps(config);
+  const currentRestart = config.restartOnPartial !== false;
+
+  const doesPresetMatch = (preset: TiebreakPresetDefinition): boolean => {
+    if (preset.config.pointsSystem !== config.pointsSystem) return false;
+    const presetRestart = preset.config.restartOnPartial !== false;
+    if (presetRestart !== currentRestart) return false;
+    const presetSteps = normalizeTiebreakSteps(preset.config);
+    if (presetSteps.length !== currentSteps.length) return false;
+    return presetSteps.every(
+      (ps, i) => ps.metric === currentSteps[i].metric && ps.scope === currentSteps[i].scope
+    );
+  };
+
+  if (config.presetId) {
+    const hinted = TIEBREAK_PRESETS.find((p) => p.id === config.presetId);
+    if (hinted && doesPresetMatch(hinted)) return hinted;
+  }
+  return TIEBREAK_PRESETS.find(doesPresetMatch);
 }
 
 export const TIEBREAK_CRITERION_META: Record<
@@ -648,7 +762,7 @@ export function calculateSetsAndPoints(match: Match): {
     team2Sets = match.team2SetsWon;
   }
 
-  const setsNeeded = match.bestOf === 3 ? 2 : 3;
+  const setsNeeded = match.bestOf === 1 ? 1 : match.bestOf === 3 ? 2 : 3;
   let winnerId: string | undefined = match.winnerId;
   let loserId: string | undefined = match.loserId;
 
@@ -666,11 +780,11 @@ export function calculateSetsAndPoints(match: Match): {
 function awardLeaguePoints(
   winnerSets: number,
   loserSets: number,
-  bestOf: 3 | 5,
+  bestOf: 1 | 3 | 5,
   pointsSystem: PointsSystem = 'fivb_3210'
 ): { winnerPts: number; loserPts: number } {
-  const maxWin = bestOf === 3 ? 2 : 3;
-  const isDecider = winnerSets === maxWin && loserSets === maxWin - 1;
+  const maxWin = bestOf === 1 ? 1 : bestOf === 3 ? 2 : 3;
+  const isDecider = maxWin > 1 && winnerSets === maxWin && loserSets === maxWin - 1;
   if (pointsSystem === 'standard_210') {
     return { winnerPts: 2, loserPts: isDecider ? 1 : 0 };
   }
@@ -1126,7 +1240,9 @@ function resolveTiedGroup(
   poolMatches: Match[],
   config: TiebreakConfig,
   tournamentStats?: Map<string, TeamStanding>,
-  allTournamentMatches?: Match[]
+  allTournamentMatches?: Match[],
+  startStepIdx = 0,
+  originalH2hStats?: ReturnType<typeof computeHeadToHeadStats>['stats']
 ): TeamStanding[] {
   if (tiedGroup.length === 0) return [];
   if (tiedGroup.length === 1) {
@@ -1168,7 +1284,9 @@ function resolveTiedGroup(
             poolMatches,
             config,
             tournamentStats,
-            allTournamentMatches
+            allTournamentMatches,
+            startStepIdx,
+            originalH2hStats
           );
     const sortedUnplayed = [...unplayedTeams]
       .sort((a, b) => a.team.seed - b.team.seed)
@@ -1184,7 +1302,9 @@ function resolveTiedGroup(
 
   const tiedIds = tiedGroup.map((t) => t.teamId);
   const ptsSys = config.pointsSystem || 'match_wins';
-  const { stats: h2hStats } = computeHeadToHeadStats(tiedIds, poolMatches, ptsSys);
+  const { stats: computedH2hStats } = computeHeadToHeadStats(tiedIds, poolMatches, ptsSys);
+  const sequentialContinue = config.restartOnPartial === false;
+  const h2hStats = sequentialContinue && originalH2hStats ? originalH2hStats : computedH2hStats;
 
   const buildMathData = (
     s: TeamStanding,
@@ -1234,13 +1354,14 @@ function resolveTiedGroup(
 
   const steps = normalizeTiebreakSteps(config);
 
-  for (let cIdx = 0; cIdx < steps.length; cIdx++) {
+  for (let cIdx = startStepIdx; cIdx < steps.length; cIdx++) {
     const step = steps[cIdx];
     const accessor = getStepAccessor(step, h2hStats, tournamentStats);
 
-    // Friendly 2-team direct match display when metric is matches_ratio/win_pct/league_points in_tie
+    // Friendly 2-team direct match display when metric is matches_ratio/win_pct in_tie
     if (
       tiedGroup.length === 2 &&
+      (!sequentialContinue || cIdx === 0) &&
       step.scope === 'in_tie' &&
       (step.metric === 'matches_ratio' || step.metric === 'win_pct')
     ) {
@@ -1312,7 +1433,7 @@ function resolveTiedGroup(
       }
 
       if (config.allowPartialResolution !== false) {
-        // Group equal sub-buckets and recursively resolve any sub-group with >=2 teams
+        // Group equal sub-buckets and resolve any sub-group with >=2 teams
         const buckets: typeof vals[] = [];
         let bi = 0;
         while (bi < vals.length) {
@@ -1346,7 +1467,9 @@ function resolveTiedGroup(
               poolMatches,
               config,
               tournamentStats,
-              allTournamentMatches
+              allTournamentMatches,
+              sequentialContinue ? cIdx + 1 : 0,
+              sequentialContinue ? h2hStats : undefined
             );
             resolved.push(...subResolved);
           }
@@ -1645,6 +1768,96 @@ export function calculatePoolStandings(
     i = j;
   }
 
+  const challengeMatches = allMatches
+    .map((m, origIdx) => ({ m, origIdx }))
+    .filter(
+      ({ m }) =>
+        m.stage === 'tiebreaker_playoff' &&
+        m.pool === poolId &&
+        (!m.challengeStage || m.challengeStage === normalizedOpts.stage)
+    );
+
+  const parseChallengeTimeMin = (t?: string): number => {
+    if (!t) return 9999;
+    const match = t.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+    if (!match) return 9999;
+    let h = parseInt(match[1], 10);
+    const mins = parseInt(match[2], 10);
+    const meridiem = (match[3] || '').toUpperCase();
+    if (meridiem === 'PM' && h < 12) h += 12;
+    if (meridiem === 'AM' && h === 12) h = 0;
+    return h * 60 + mins;
+  };
+
+  const completedChallenges = challengeMatches
+    .filter(({ m }) => m.status === 'final')
+    .sort((a, b) => {
+      const dayDiff = (a.m.day || 1) - (b.m.day || 1);
+      if (dayDiff !== 0) return dayDiff;
+      const timeDiff = parseChallengeTimeMin(a.m.time) - parseChallengeTimeMin(b.m.time);
+      if (timeDiff !== 0) return timeDiff;
+      return a.origIdx - b.origIdx;
+    });
+
+  for (const { m: cm } of completedChallenges) {
+    const calc = calculateSetsAndPoints(cm);
+    const winId = cm.winnerId || calc.winnerId;
+    const loseId = cm.loserId || calc.loserId;
+    if (!winId || !loseId || winId === loseId) continue;
+
+    const wIdx = finalOrdered.findIndex((s) => s.teamId === winId);
+    const lIdx = finalOrdered.findIndex((s) => s.teamId === loseId);
+    if (wIdx === -1 || lIdx === -1) continue;
+
+    const winnerStanding = finalOrdered[wIdx];
+    const loserStanding = finalOrdered[lIdx];
+
+    let scoreTag = '';
+    if (cm.sets && cm.sets.length === 1) {
+      const s0 = cm.sets[0];
+      const wPts = winId === cm.team1Id ? s0.team1Score : s0.team2Score;
+      const lPts = winId === cm.team1Id ? s0.team2Score : s0.team1Score;
+      scoreTag = ` (${wPts}-${lPts})`;
+    } else if (calc.team1Sets + calc.team2Sets > 0) {
+      const wSets = winId === cm.team1Id ? calc.team1Sets : calc.team2Sets;
+      const lSets = winId === cm.team1Id ? calc.team2Sets : calc.team1Sets;
+      scoreTag = ` (${wSets}-${lSets})`;
+    }
+
+    const rawTargetIdx =
+      typeof cm.challengeTargetRank === 'number' && cm.challengeTargetRank >= 1
+        ? cm.challengeTargetRank - 1
+        : Math.min(wIdx, lIdx);
+    const insertIdx = Math.max(0, Math.min(rawTargetIdx, Math.max(0, finalOrdered.length - 2)));
+
+    const remaining = finalOrdered.filter((s) => s.teamId !== winId && s.teamId !== loseId);
+    remaining.splice(insertIdx, 0, winnerStanding, loserStanding);
+    finalOrdered.splice(0, finalOrdered.length, ...remaining);
+
+    const winRank = insertIdx + 1;
+    const loseRank = insertIdx + 2;
+    const wSchool = winnerStanding.team.schoolName || winnerStanding.team.name;
+    const lSchool = loserStanding.team.schoolName || loserStanding.team.name;
+
+    winnerStanding.isTied = true;
+    winnerStanding.tiebreakerReason = `${getOrdinal(winRank)} by 15-pt Challenge${scoreTag}`;
+    winnerStanding.tiebreakMath = {
+      ...(winnerStanding.tiebreakMath || {}),
+      decidingCriterion: '15-Point Challenge Match',
+      decidingStatLabel: '15-pt Set',
+      explanation: `Won 15-pt Challenge vs ${lSchool}${scoreTag} to earn ${getOrdinal(winRank)} place.`,
+    };
+
+    loserStanding.isTied = true;
+    loserStanding.tiebreakerReason = `${getOrdinal(loseRank)} by 15-pt Challenge${scoreTag}`;
+    loserStanding.tiebreakMath = {
+      ...(loserStanding.tiebreakMath || {}),
+      decidingCriterion: '15-Point Challenge Match',
+      decidingStatLabel: '15-pt Set',
+      explanation: `Placed ${getOrdinal(loseRank)} after 15-pt Challenge vs ${wSchool}${scoreTag}.`,
+    };
+  }
+
   const clinching = evaluateClinchingCertainty(
     finalOrdered.map((f) => f.team),
     poolMatches,
@@ -1654,15 +1867,40 @@ export function calculatePoolStandings(
     }
   );
 
+  const pendingChallenges = challengeMatches
+    .map(({ m }) => m)
+    .filter((m) => m.status !== 'final');
+
+  const contestedTeamIds = new Set<string>();
+  const contestedRanks = new Set<number>();
+  for (const pcm of pendingChallenges) {
+    if (pcm.team1Id && pcm.team1Id !== 'TBD' && pcm.team1Id !== 'BYE') {
+      contestedTeamIds.add(pcm.team1Id);
+    }
+    if (pcm.team2Id && pcm.team2Id !== 'TBD' && pcm.team2Id !== 'BYE') {
+      contestedTeamIds.add(pcm.team2Id);
+    }
+    if (typeof pcm.challengeTargetRank === 'number' && pcm.challengeTargetRank >= 1) {
+      contestedRanks.add(pcm.challengeTargetRank);
+      contestedRanks.add(pcm.challengeTargetRank + 1);
+    }
+  }
+
   finalOrdered.forEach((item, index) => {
-    item.rank = index + 1;
+    const rankNum = index + 1;
+    item.rank = rankNum;
     const cert = clinching.get(item.teamId);
-    if (cert) {
+    const isBlockedByChallenge =
+      contestedTeamIds.has(item.teamId) ||
+      contestedRanks.has(rankNum) ||
+      (pendingChallenges.length > 0 && contestedRanks.size === 0 && Boolean(item.isTied));
+
+    if (cert && !isBlockedByChallenge) {
       item.advancementStatus = cert.advancementStatus;
       item.clinchedRank = cert.clinchedExactRank;
       item.isClinched = !cert.isPending;
     } else {
-      item.advancementStatus = 'pending';
+      item.advancementStatus = isBlockedByChallenge ? 'pending' : cert?.advancementStatus || 'pending';
       item.clinchedRank = null;
       item.isClinched = false;
     }
@@ -1685,6 +1923,12 @@ export function computePoolTiebreakerReport(
     tiebreakConfig,
   });
   const poolMatches = allMatches.filter((m) => m.pool === poolId && m.stage === stage);
+  const poolChallengeMatches = allMatches.filter(
+    (m) =>
+      m.stage === 'tiebreaker_playoff' &&
+      m.pool === poolId &&
+      (!m.challengeStage || m.challengeStage === stage)
+  );
 
   const tiedStandings = standings.filter((s) => s.isTied);
   if (tiedStandings.length === 0) {
@@ -1719,9 +1963,16 @@ export function computePoolTiebreakerReport(
     const decidingCriterion =
       group[0].tiebreakMath?.decidingCriterion || 'Configured Tiebreaker Sequence';
     const decidingStatLabel = group[0].tiebreakMath?.decidingStatLabel || 'Head-to-Head';
-    const playoffSetRequired = Boolean(tiebreakConfig.playoffSetAdvisory && count >= 3);
+    const hasRelevantChallenge = poolChallengeMatches.some(
+      (cm) => tiedIds.includes(cm.team1Id) || tiedIds.includes(cm.team2Id)
+    );
+    const playoffSetRequired = Boolean(
+      (tiebreakConfig.playoffSetAdvisory && count >= 3) || hasRelevantChallenge
+    );
     const playoffSetDetails = playoffSetRequired
-      ? 'If your tournament rules require a tiebreaker playoff set to decide qualification when 3+ teams finish level, schedule a 15-point deciding set via Convenor Control.'
+      ? hasRelevantChallenge
+        ? 'A 15-point Challenge Match is linked to this tiebreaker group. Its final winner earns the higher placement rank and playoff seed automatically.'
+        : 'OFSAA 3+ Team Cutoff Rule: When tied teams battle for an advancing spot, ratios determine if a team earns a bye, and a 15-point deciding challenge set determines final placement.'
       : undefined;
 
     const teamAudits = group.map((st) => {

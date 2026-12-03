@@ -16,13 +16,19 @@ import {
   ExternalLink,
   Download,
   Layers,
+  Calendar,
+  Plus,
+  Trash2,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   DEFAULT_TIEBREAK_CONFIG,
   POINTS_SYSTEM_META,
   computePoolTiebreakerReport,
+  findMatchingTiebreakPreset,
   formatRatio,
   formatTiebreakStepShortLabel,
+  getOrdinal,
   normalizeTiebreakSteps,
 } from '../utils/tiebreakerEngine';
 
@@ -41,9 +47,39 @@ export const PoolStandingsView: React.FC<PoolStandingsViewProps> = ({
   onNavigateToMatch,
   onOpenExport,
 }) => {
-  const { tournament, standingsByPool, repoolStandingsByPool, isAdmin } = useTournament();
+  const {
+    tournament,
+    standingsByPool,
+    repoolStandingsByPool,
+    isAdmin,
+    teamsMap,
+    addCustomMatch,
+    deleteMatch,
+  } = useTournament();
   const [selectedPool, setSelectedPool] = useState<PoolId | 'ALL'>('ALL');
   const [expandedAuditPool, setExpandedAuditPool] = useState<string | null>(null);
+  const [activeChallengeKey, setActiveChallengeKey] = useState<string | null>(null);
+  const [chTeam1Id, setChTeam1Id] = useState<string>('');
+  const [chTeam2Id, setChTeam2Id] = useState<string>('');
+  const [chTargetRank, setChTargetRank] = useState<number>(2);
+  const [chDay, setChDay] = useState<number>(1);
+  const [chTime, setChTime] = useState<string>('3:30 PM');
+  const [chCourt, setChCourt] = useState<string>(tournament.venues?.[0] || 'Court 1');
+  const [chNote, setChNote] = useState<string | null>(null);
+  const [chError, setChError] = useState<string | null>(null);
+  const [isCreatingChallenge, setIsCreatingChallenge] = useState(false);
+  const [confirmDeleteChallengeId, setConfirmDeleteChallengeId] = useState<string | null>(null);
+
+  const dayOptions =
+    tournament.dayLabels && tournament.dayLabels.length > 0
+      ? tournament.dayLabels
+      : [
+          { day: 1, label: 'Day 1', shortLabel: 'Day 1' },
+          { day: 2, label: 'Day 2', shortLabel: 'Day 2' },
+          { day: 3, label: 'Day 3', shortLabel: 'Day 3' },
+        ];
+  const venueOptions =
+    tournament.venues && tournament.venues.length > 0 ? tournament.venues : ['Court 1'];
 
   const pools: PoolId[] = Object.keys(standingsByPool).sort();
   const repools: PoolId[] = Object.keys(repoolStandingsByPool).sort();
@@ -123,6 +159,12 @@ export const PoolStandingsView: React.FC<PoolStandingsViewProps> = ({
     const poolMatches = tournament.matches.filter(
       (m) => m.pool === poolId && m.stage === stage
     );
+    const challengeMatches = tournament.matches.filter(
+      (m) =>
+        m.stage === 'tiebreaker_playoff' &&
+        m.pool === poolId &&
+        (!m.challengeStage || m.challengeStage === stage)
+    );
 
     const tieReport = hasTie
       ? computePoolTiebreakerReport(
@@ -134,6 +176,94 @@ export const PoolStandingsView: React.FC<PoolStandingsViewProps> = ({
           standings.map((s) => s.team)
         )
       : null;
+
+    const openChallengeScheduler = (presetGroupIdx = 0) => {
+      const targetGroup =
+        tieReport?.reports[presetGroupIdx] ||
+        tieReport?.reports.find((r) => r.startRank <= champCount + consolCount) ||
+        tieReport?.reports[0];
+
+      let defaultT1 = standings[0]?.teamId || '';
+      let defaultT2 = standings[1]?.teamId || '';
+      let defaultRank = Math.max(1, Math.min(champCount, Math.max(1, standings.length - 1)));
+      let helperNote: string | null = null;
+
+      if (targetGroup && targetGroup.tiedTeamIds.length >= 3) {
+        const byeId = targetGroup.tiedTeamIds[0];
+        const secondId = targetGroup.tiedTeamIds[1];
+        const thirdId = targetGroup.tiedTeamIds[2];
+        const finishedPlayIn = challengeMatches.find(
+          (cm) =>
+            cm.status === 'final' &&
+            cm.winnerId &&
+            cm.team1Id !== byeId &&
+            cm.team2Id !== byeId
+        );
+        if (finishedPlayIn?.winnerId) {
+          defaultT1 = byeId;
+          defaultT2 = finishedPlayIn.winnerId;
+          defaultRank = targetGroup.startRank;
+          helperNote = `OFSAA 3-Way Final Challenge: Winner plays #${targetGroup.startRank} Bye team for ${getOrdinal(
+            targetGroup.startRank
+          )} place.`;
+        } else {
+          defaultT1 = secondId;
+          defaultT2 = thirdId;
+          defaultRank = Math.min(
+            targetGroup.startRank + 1,
+            Math.max(1, standings.length - 1)
+          );
+          helperNote = `OFSAA 3-Way Protocol: Highest-ratio team (#${targetGroup.startRank}) earns the first bye; remaining tied teams play Game 1 first.`;
+        }
+      } else if (targetGroup && targetGroup.tiedTeamIds.length === 2) {
+        defaultT1 = targetGroup.tiedTeamIds[0];
+        defaultT2 = targetGroup.tiedTeamIds[1];
+        defaultRank = Math.min(targetGroup.startRank, Math.max(1, standings.length - 1));
+        helperNote = `Contested ${getOrdinal(defaultRank)} place 15-point deciding challenge match.`;
+      }
+
+      const maxPoolDay = poolMatches.reduce((acc, m) => Math.max(acc, m.day || 1), 1);
+      setChTeam1Id(defaultT1);
+      setChTeam2Id(defaultT2);
+      setChTargetRank(defaultRank);
+      setChDay(maxPoolDay);
+      setChTime('3:30 PM');
+      setChCourt(venueOptions[0] || 'Court 1');
+      setChNote(helperNote);
+      setChError(null);
+      setActiveChallengeKey(activeChallengeKey === auditKey ? null : auditKey);
+    };
+
+    const handleScheduleChallenge = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!chTeam1Id || !chTeam2Id || chTeam1Id === chTeam2Id) {
+        setChError('Select two different teams from this pool for the 15-point challenge match.');
+        return;
+      }
+      setChError(null);
+      setIsCreatingChallenge(true);
+      try {
+        const prefix = stage === 'repool' ? `Re-Pool ${poolId}` : `Pool ${poolId}`;
+        await addCustomMatch({
+          stage: 'tiebreaker_playoff',
+          pool: poolId,
+          challengeStage: stage,
+          challengeTargetRank: chTargetRank,
+          name: `${prefix} · ${getOrdinal(chTargetRank)} Place 15-Pt Challenge`,
+          day: chDay,
+          time: chTime.trim() || '3:30 PM',
+          court: chCourt.trim() || venueOptions[0] || 'Court 1',
+          team1Id: chTeam1Id,
+          team2Id: chTeam2Id,
+          bestOf: 1,
+        });
+        setActiveChallengeKey(null);
+      } catch (err: any) {
+        setChError(err?.message || 'Unable to schedule challenge match.');
+      } finally {
+        setIsCreatingChallenge(false);
+      }
+    };
 
     return (
       <div
@@ -433,28 +563,191 @@ export const PoolStandingsView: React.FC<PoolStandingsViewProps> = ({
                 </div>
               </div>
 
-              {isAdmin && tieReport && tieReport.reports.length > 0 && (
-                <button
-                  onClick={() =>
-                    setExpandedAuditPool(expandedAuditPool === auditKey ? null : auditKey)
-                  }
-                  className="text-[11px] font-bold text-sky-900 bg-sky-100 hover:bg-sky-200 border border-sky-300 px-2.5 py-1 rounded-lg flex items-center gap-1.5 transition-colors self-start sm:self-auto shrink-0 cursor-pointer"
-                  title="Inspect step-by-step ratio math for this pool"
-                >
-                  <Calculator className="w-3.5 h-3.5 text-sky-700" />
-                  <span>
-                    {expandedAuditPool === auditKey
-                      ? 'Hide Math Breakdown'
-                      : 'Convenor Math Audit'}
-                  </span>
-                  {expandedAuditPool === auditKey ? (
-                    <ChevronUp className="w-3.5 h-3.5 text-sky-700" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5 text-sky-700" />
-                  )}
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+                {isAdmin && standings.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => openChallengeScheduler(0)}
+                    className="text-[11px] font-bold text-amber-950 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-2.5 py-1 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
+                    title="Schedule a 15-point OFSAA challenge match on the schedule"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-amber-800" />
+                    <span>
+                      {activeChallengeKey === auditKey
+                        ? 'Close Scheduler'
+                        : 'Schedule 15-Pt Challenge'}
+                    </span>
+                  </button>
+                )}
+
+                {isAdmin && tieReport && tieReport.reports.length > 0 && (
+                  <button
+                    onClick={() =>
+                      setExpandedAuditPool(expandedAuditPool === auditKey ? null : auditKey)
+                    }
+                    className="text-[11px] font-bold text-sky-900 bg-sky-100 hover:bg-sky-200 border border-sky-300 px-2.5 py-1 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
+                    title="Inspect step-by-step ratio math for this pool"
+                  >
+                    <Calculator className="w-3.5 h-3.5 text-sky-700" />
+                    <span>
+                      {expandedAuditPool === auditKey
+                        ? 'Hide Math Breakdown'
+                        : 'Convenor Math Audit'}
+                    </span>
+                    {expandedAuditPool === auditKey ? (
+                      <ChevronUp className="w-3.5 h-3.5 text-sky-700" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 text-sky-700" />
+                    )}
+                  </button>
+                )}
+              </div>
             </div>
+
+            {/* Inline 15-Pt Challenge Match Scheduler */}
+            {isAdmin && activeChallengeKey === auditKey && (
+              <form
+                onSubmit={handleScheduleChallenge}
+                className="mt-3 pt-3 border-t border-amber-200/90"
+              >
+                <div className="bg-white rounded-xl p-3.5 border border-amber-300 shadow-2xs space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-black text-xs text-t-primary flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-amber-700" />
+                      <span>Schedule 15-Pt Challenge Game ({title})</span>
+                    </span>
+                    <span className="text-[10px] font-bold bg-amber-100 text-amber-950 px-2 py-0.5 rounded border border-amber-300">
+                      1 Set to 15 (Win by 2)
+                    </span>
+                  </div>
+
+                  {chNote && (
+                    <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 font-medium">
+                      {chNote}
+                    </p>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Team 1</label>
+                      <select
+                        value={chTeam1Id}
+                        onChange={(e) => setChTeam1Id(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 font-semibold text-slate-900"
+                      >
+                        {standings.map((s) => (
+                          <option key={s.teamId} value={s.teamId}>
+                            #{s.rank} {s.team.schoolName || s.team.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Team 2</label>
+                      <select
+                        value={chTeam2Id}
+                        onChange={(e) => setChTeam2Id(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 font-semibold text-slate-900"
+                      >
+                        {standings.map((s) => (
+                          <option key={s.teamId} value={s.teamId}>
+                            #{s.rank} {s.team.schoolName || s.team.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">
+                        Winner Placed At
+                      </label>
+                      <select
+                        value={chTargetRank}
+                        onChange={(e) => setChTargetRank(Number(e.target.value))}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 font-semibold text-slate-900"
+                      >
+                        {Array.from({ length: Math.max(1, standings.length - 1) }, (_, idx) => {
+                          const r = idx + 1;
+                          const cutoffTag =
+                            !isPoolOnly && r === champCount
+                              ? ' (Champ Cutoff)'
+                              : !isPoolOnly && consolCount > 0 && r === champCount + consolCount
+                              ? ' (Consol Cutoff)'
+                              : '';
+                          return (
+                            <option key={r} value={r}>
+                              {getOrdinal(r)} Place{cutoffTag}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Day</label>
+                      <select
+                        value={chDay}
+                        onChange={(e) => setChDay(Number(e.target.value))}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 font-semibold text-slate-900"
+                      >
+                        {dayOptions.map((d) => (
+                          <option key={d.day} value={d.day}>
+                            {d.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Start Time</label>
+                      <input
+                        type="text"
+                        value={chTime}
+                        onChange={(e) => setChTime(e.target.value)}
+                        placeholder="e.g. 3:30 PM"
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 font-semibold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Court</label>
+                      <select
+                        value={chCourt}
+                        onChange={(e) => setChCourt(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 font-semibold text-slate-900"
+                      >
+                        {venueOptions.map((v) => (
+                          <option key={v} value={v}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {chError && (
+                    <div className="text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                      {chError}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setActiveChallengeKey(null)}
+                      className="px-3 py-1.5 rounded-lg text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isCreatingChallenge}
+                      className="px-3.5 py-1.5 rounded-lg bg-t-primary hover-bg-t-primary-dark text-t-primary-fg text-[11px] font-bold shadow-2xs disabled:opacity-50"
+                    >
+                      {isCreatingChallenge
+                        ? 'Scheduling...'
+                        : 'Add 15-Pt Challenge to Schedule'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
 
             {/* Convenor Tiebreak Mathematical Audit Table */}
             {isAdmin && expandedAuditPool === auditKey && tieReport && (
@@ -478,9 +771,18 @@ export const PoolStandingsView: React.FC<PoolStandingsViewProps> = ({
                     </p>
 
                     {grp.playoffSetRequired && grp.playoffSetDetails && (
-                      <div className="mb-2.5 p-2 bg-amber-50/80 border border-amber-300 rounded-lg text-[11px] text-amber-950 flex items-start gap-1.5 font-semibold">
-                        <ShieldAlert className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
-                        <span>{grp.playoffSetDetails}</span>
+                      <div className="mb-2.5 p-2.5 bg-amber-50/80 border border-amber-300 rounded-lg text-[11px] text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2 font-semibold">
+                        <div className="flex items-start gap-1.5">
+                          <ShieldAlert className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                          <span>{grp.playoffSetDetails}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openChallengeScheduler(gIdx)}
+                          className="px-2.5 py-1 rounded-md bg-t-primary text-t-primary-fg text-[10px] font-bold whitespace-nowrap shrink-0 self-start sm:self-auto"
+                        >
+                          Schedule 15-Pt Set
+                        </button>
                       </div>
                     )}
 
@@ -543,6 +845,128 @@ export const PoolStandingsView: React.FC<PoolStandingsViewProps> = ({
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Active / Completed 15-Pt Challenge Matches */}
+        {challengeMatches.length > 0 && (
+          <div className="bg-amber-50/70 border-t border-amber-200 px-4 py-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[11px] font-black uppercase tracking-wider text-amber-950 flex items-center gap-1.5">
+                <Trophy className="w-3.5 h-3.5 text-amber-700" />
+                <span>15-Point OFSAA Challenge Game{challengeMatches.length > 1 ? 's' : ''}</span>
+              </span>
+              {isAdmin && hasTie && (
+                <button
+                  type="button"
+                  onClick={() => openChallengeScheduler(0)}
+                  className="text-[10px] font-bold text-t-primary bg-white hover:bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md transition-colors"
+                >
+                  + Add Next Challenge
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              {challengeMatches.map((cm) => {
+                const t1 = teamsMap.get(cm.team1Id);
+                const t2 = teamsMap.get(cm.team2Id);
+                const t1Name = t1?.schoolName || t1?.name || cm.team1Id;
+                const t2Name = t2?.schoolName || t2?.name || cm.team2Id;
+                const isFinal = cm.status === 'final';
+                const winTeam = cm.winnerId ? teamsMap.get(cm.winnerId) : undefined;
+                const scoreText =
+                  cm.sets && cm.sets.length > 0
+                    ? cm.sets.map((s) => `${s.team1Score}-${s.team2Score}`).join(', ')
+                    : null;
+                const isDelConfirm = confirmDeleteChallengeId === cm.id;
+
+                return (
+                  <div
+                    key={cm.id}
+                    className="bg-white border border-amber-300/80 rounded-xl px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs shadow-2xs"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-extrabold text-slate-900">
+                          {t1Name} vs {t2Name}
+                        </span>
+                        {cm.challengeTargetRank && (
+                          <span className="text-[10px] font-bold bg-amber-100 text-amber-950 border border-amber-300 px-1.5 py-0.2 rounded">
+                            For {getOrdinal(cm.challengeTargetRank)} Place
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-600 flex items-center gap-2 flex-wrap">
+                        <span>
+                          {cm.dayLabel || `Day ${cm.day}`} · {cm.time} · {cm.court}
+                        </span>
+                        {isFinal && winTeam ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-800 font-bold bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                            <span>
+                              Winner: {winTeam.schoolName || winTeam.name}
+                              {scoreText ? ` (${scoreText})` : ''}
+                            </span>
+                          </span>
+                        ) : scoreText ? (
+                          <span className="font-bold text-amber-800">Live ({scoreText})</span>
+                        ) : (
+                          <span className="text-amber-800 font-semibold">
+                            Scheduled (Winner placed {cm.challengeTargetRank ? getOrdinal(cm.challengeTargetRank) : 'higher'})
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onNavigateToMatch?.(cm)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[11px] flex items-center gap-1 transition-colors"
+                      >
+                        <span>Schedule</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+
+                      {isAdmin && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onOpenScoreModal(cm)}
+                            className="px-2.5 py-1 rounded-lg bg-t-primary hover-bg-t-primary-dark text-t-primary-fg font-bold text-[11px] transition-colors"
+                          >
+                            {isFinal ? 'Edit' : 'Score'}
+                          </button>
+
+                          {isDelConfirm ? (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await deleteMatch(cm.id);
+                                setConfirmDeleteChallengeId(null);
+                              }}
+                              className="px-2 py-1 rounded-lg bg-rose-600 text-white font-bold text-[10px]"
+                            >
+                              Remove
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteChallengeId(cm.id)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                              title="Remove challenge match"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -760,23 +1184,24 @@ export const PoolStandingsView: React.FC<PoolStandingsViewProps> = ({
         </div>
 
         {/* Dynamic Tiebreak Order Strip */}
-        <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-3 border-t border-slate-100 text-[11px]">
-          <span className="text-slate-400 font-bold uppercase text-[10px] tracking-wider mr-1">
-            Active Tiebreakers:
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-3 pt-3 border-t border-slate-100 text-xs">
+          <span className="text-slate-500 font-bold uppercase text-[11px] tracking-wider">
+            Active Tiebreakers
+            {(() => {
+              const matched = findMatchingTiebreakPreset(tiebreakConfig);
+              return matched ? ` (${matched.shortLabel})` : '';
+            })()}:
           </span>
           {normalizeTiebreakSteps(tiebreakConfig).length === 0 ? (
-            <span className="bg-slate-100 text-slate-600 px-2 py-0.5 rounded font-semibold border border-slate-200">
+            <span className="text-slate-600 font-medium">
               Original Seed Fallback Only
             </span>
           ) : (
-            normalizeTiebreakSteps(tiebreakConfig).map((step, idx) => (
-              <span
-                key={`${step.id}-${idx}`}
-                className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-semibold border border-slate-200"
-              >
-                {idx + 1}. {formatTiebreakStepShortLabel(step)}
-              </span>
-            ))
+            <span className="text-slate-700 font-medium">
+              {normalizeTiebreakSteps(tiebreakConfig)
+                .map((step, idx) => `${idx + 1}. ${formatTiebreakStepShortLabel(step)}`)
+                .join(' · ')}
+            </span>
           )}
         </div>
 

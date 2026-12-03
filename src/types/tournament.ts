@@ -113,10 +113,12 @@ export type TiebreakCriterionKey =
   | 'seed';
 
 export interface TiebreakConfig {
+  presetId?: string;
   pointsSystem: PointsSystem;
   criteriaOrder: TiebreakCriterionKey[];
   steps?: TiebreakStepConfig[];
   allowPartialResolution: boolean;
+  restartOnPartial?: boolean;
   playoffSetAdvisory: boolean;
 }
 
@@ -203,7 +205,9 @@ export interface Match {
   nextLoserMatchId?: string;
   nextLoserSlot?: 1 | 2;
   status: MatchStatus;
-  bestOf: 3 | 5;
+  bestOf: 1 | 3 | 5;
+  challengeTargetRank?: number;
+  challengeStage?: 'pool' | 'repool';
   sets: SetScore[];
   team1SetsWon?: number;
   team2SetsWon?: number;

@@ -26,7 +26,11 @@ import {
 } from '../data/defaultData';
 import {
   DEFAULT_TIEBREAK_CONFIG,
+  POINTS_SYSTEM_META,
   TIEBREAK_PRESETS,
+  cloneTiebreakPresetConfig,
+  findMatchingTiebreakPreset,
+  formatTiebreakStepShortLabel,
   normalizeTiebreakSteps,
 } from '../utils/tiebreakerEngine';
 import { TiebreakerBuilder } from './TiebreakerBuilder';
@@ -1093,7 +1097,7 @@ export const DesignPage: React.FC = () => {
                 Design Your Tournament
               </h1>
               <p className="text-sm text-slate-600 max-w-2xl">
-                Choose your format, tiebreaker order, courts, and palette. Run a free read-only setup preview anytime before purchasing access and launching.
+                Choose your format, OFSAA/OVA tiebreaker rules, courts, and palette. Build and edit everything in Interactive Preview, save drafts locally, and upload live once ready.
               </p>
             </div>
 
@@ -1401,60 +1405,148 @@ export const DesignPage: React.FC = () => {
                     </div>
                   )}
 
-                  <div className="pt-1">
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
-                        <label className="block text-xs font-semibold text-slate-600">
-                          Tiebreaker Protocol Preset
+                  <div className="pt-2 space-y-3 border-t border-slate-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-800">
+                          Tiebreaker Protocol
                         </label>
-                        <button
-                          type="button"
-                          onClick={() => setShowCustomTiebreakers((v) => !v)}
-                          className="text-[11px] font-bold text-[#0b2341] hover:underline flex items-center gap-1"
-                        >
-                          <Sliders className="w-3 h-3" />
-                          <span>
-                            {showCustomTiebreakers
-                              ? 'Hide Custom Steps'
-                              : `Customize Steps (${normalizeTiebreakSteps(customTiebreakConfig).length})`}
-                          </span>
-                        </button>
+                        <p className="text-[11px] text-slate-500">
+                          Pick OFSAA or OVA defaults in one click, choose another preset, or customize step order.
+                        </p>
                       </div>
-                      <select
-                        value={tiebreakPresetId}
-                        onChange={(e) => {
-                          const nextId = e.target.value;
-                          setTiebreakPresetId(nextId);
-                          const found = TIEBREAK_PRESETS.find((p) => p.id === nextId);
-                          if (found) {
-                            setCustomTiebreakConfig({
-                              ...found.config,
-                              criteriaOrder: [...found.config.criteriaOrder],
-                              steps: normalizeTiebreakSteps(found.config),
-                            });
-                          }
-                        }}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      <button
+                        type="button"
+                        onClick={() => setShowCustomTiebreakers((v) => !v)}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-[#0b2341] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                       >
-                        {TIEBREAK_PRESETS.map((preset) => (
-                          <option key={preset.id} value={preset.id}>
-                            {preset.label}
-                          </option>
-                        ))}
-                      </select>
+                        <Sliders className="w-3.5 h-3.5" />
+                        <span>
+                          {showCustomTiebreakers
+                            ? 'Hide Custom Steps'
+                            : `Customize Steps (${normalizeTiebreakSteps(customTiebreakConfig).length})`}
+                        </span>
+                      </button>
                     </div>
-                  </div>
 
-                  {showCustomTiebreakers && (
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                      <TiebreakerBuilder
-                        value={customTiebreakConfig}
-                        onChange={setCustomTiebreakConfig}
-                        showPresets={false}
-                        compact
-                      />
+                    {/* Featured OFSAA Default & OVA Default Cards */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {(['ofsaa_default', 'ova_default'] as const).map((presetId) => {
+                        const preset = TIEBREAK_PRESETS.find((p) => p.id === presetId);
+                        if (!preset) return null;
+                        const matched = findMatchingTiebreakPreset(customTiebreakConfig);
+                        const isSelected = matched?.id === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              setTiebreakPresetId(preset.id);
+                              setCustomTiebreakConfig(cloneTiebreakPresetConfig(preset));
+                            }}
+                            className={`p-3 rounded-xl border text-left transition-colors flex flex-col justify-between gap-1.5 ${
+                              isSelected
+                                ? 'bg-sky-50/80 border-[#0b2341] ring-1 ring-[#0b2341]'
+                                : 'bg-white hover:bg-slate-50 border-slate-200'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-xs text-[#0b2341]">
+                                {preset.shortLabel}
+                              </span>
+                              {isSelected ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0b2341]">
+                                  <Check className="w-3.5 h-3.5 text-sky-700" />
+                                  <span>Selected</span>
+                                </span>
+                              ) : (
+                                <span className="text-[11px] font-medium text-slate-400">
+                                  {preset.organization}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-600 leading-snug">
+                              {preset.id === 'ofsaa_default'
+                                ? 'Match Wins · H2H -> Sets -> Pts -> Seed (restarts H2H on partial ties, 3-way set advisory)'
+                                : 'Match Wins · H2H -> Sets -> Pts -> Coin Toss (continues sequentially without restarting H2H)'}
+                            </p>
+                          </button>
+                        );
+                      })}
                     </div>
-                  )}
+
+                    {/* Other Formats Dropdown + Live Plain-Text Step Summary */}
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                      <div className="sm:col-span-5">
+                        <select
+                          aria-label="Other tiebreaker presets"
+                          value={
+                            findMatchingTiebreakPreset(customTiebreakConfig)?.id || 'custom'
+                          }
+                          onChange={(e) => {
+                            const nextId = e.target.value;
+                            if (nextId === 'custom') return;
+                            const found = TIEBREAK_PRESETS.find((p) => p.id === nextId);
+                            if (found) {
+                              setTiebreakPresetId(found.id);
+                              setCustomTiebreakConfig(cloneTiebreakPresetConfig(found));
+                            }
+                          }}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                        >
+                          <optgroup label="Official Ontario Defaults">
+                            {TIEBREAK_PRESETS.slice(0, 2).map((preset) => (
+                              <option key={preset.id} value={preset.id}>
+                                {preset.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="More League & Format Presets">
+                            {TIEBREAK_PRESETS.slice(2).map((preset) => (
+                              <option key={preset.id} value={preset.id}>
+                                {preset.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                          {!findMatchingTiebreakPreset(customTiebreakConfig) && (
+                            <option value="custom">
+                              Custom Sequence ({normalizeTiebreakSteps(customTiebreakConfig).length} steps)
+                            </option>
+                          )}
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-7 text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 truncate">
+                        <span className="font-bold text-slate-800">
+                          {(
+                            POINTS_SYSTEM_META[customTiebreakConfig.pointsSystem] ||
+                            POINTS_SYSTEM_META.match_wins
+                          ).colLabel}
+                        </span>
+                        <span aria-hidden="true"> · </span>
+                        <span>
+                          {normalizeTiebreakSteps(customTiebreakConfig)
+                            .map((s, idx) => `${idx + 1}. ${formatTiebreakStepShortLabel(s)}`)
+                            .join(' -> ') || 'Original Seed only'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {showCustomTiebreakers && (
+                      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                        <TiebreakerBuilder
+                          value={customTiebreakConfig}
+                          onChange={(next) => {
+                            setCustomTiebreakConfig(next);
+                            const matched = findMatchingTiebreakPreset(next);
+                            setTiebreakPresetId(matched ? matched.id : 'custom');
+                          }}
+                          showPresets={false}
+                          compact
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* 03. Tournament Logo and Palette */}

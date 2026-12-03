@@ -781,6 +781,8 @@ function drawBracketMatchBox(
         ? 'Automatic advancement by bracket seed'
         : isFinal
         ? 'Final result recorded'
+        : match.bestOf === 1
+        ? '1 Set to 15 (Challenge)'
         : `Best of ${match.bestOf || 5} sets`,
       x + w / 2,
       setsY + setsBarH / 2 + 0.8,

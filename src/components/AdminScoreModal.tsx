@@ -24,9 +24,14 @@ interface AdminScoreModalProps {
   onSaved?: (message: string) => void;
 }
 
-function isRegulationCompletedSet(bestOf: 3 | 5, setNumber: number, s1: number, s2: number): boolean {
+function isRegulationCompletedSet(
+  bestOf: 1 | 3 | 5,
+  setNumber: number,
+  s1: number,
+  s2: number
+): boolean {
   if (s1 === s2) return false;
-  const isDecider = bestOf === 3 ? setNumber === 3 : setNumber === 5;
+  const isDecider = bestOf === 1 || (bestOf === 3 ? setNumber === 3 : setNumber === 5);
   const target = isDecider ? 15 : 25;
   return Math.max(s1, s2) >= target && Math.abs(s1 - s2) >= 2;
 }
@@ -47,7 +52,7 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
           { day: 3, label: 'Day 3 - Finals', shortLabel: 'Day 3' },
         ];
 
-  const [bestOf, setBestOf] = useState<3 | 5>(3);
+  const [bestOf, setBestOf] = useState<1 | 3 | 5>(3);
   const [sets, setSets] = useState<SetScore[]>([]);
   const [matchMode, setMatchMode] = useState<'in_progress' | 'final'>('in_progress');
   const [userPinnedMode, setUserPinnedMode] = useState<boolean>(false);
@@ -64,8 +69,8 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
   const [liveSavedNotice, setLiveSavedNotice] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  const buildSetsForBestOf = (targetBestOf: 3 | 5, existing: SetScore[]): SetScore[] => {
-    const totalPossibleSets = targetBestOf === 3 ? 3 : 5;
+  const buildSetsForBestOf = (targetBestOf: 1 | 3 | 5, existing: SetScore[]): SetScore[] => {
+    const totalPossibleSets = targetBestOf === 1 ? 1 : targetBestOf === 3 ? 3 : 5;
     const fullSets: SetScore[] = [];
     for (let i = 1; i <= totalPossibleSets; i++) {
       const found = existing.find((s) => s.setNumber === i) || existing[i - 1];
@@ -80,7 +85,14 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
 
   useEffect(() => {
     if (match) {
-      const initialBestOf: 3 | 5 = match.bestOf === 5 ? 5 : 3;
+      const initialBestOf: 1 | 3 | 5 =
+        match.bestOf === 1
+          ? 1
+          : match.bestOf === 5
+          ? 5
+          : match.stage === 'tiebreaker_playoff' && match.bestOf !== 3
+          ? 1
+          : 3;
       setBestOf(initialBestOf);
       const existing = (match.sets || []).map((s) => ({ ...s }));
       setSets(buildSetsForBestOf(initialBestOf, existing));
@@ -105,7 +117,7 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
 
   // Derived sets summary
   const validSets = sets.filter((s) => s.team1Score > 0 || s.team2Score > 0);
-  const setsNeeded = bestOf === 3 ? 2 : 3;
+  const setsNeeded = bestOf === 1 ? 1 : bestOf === 3 ? 2 : 3;
 
   const completedSetsList = validSets.filter((s) =>
     isRegulationCompletedSet(bestOf, s.setNumber, s.team1Score, s.team2Score)
@@ -122,7 +134,7 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
 
   if (!match) return null;
 
-  const handleChangeBestOf = (nextBestOf: 3 | 5) => {
+  const handleChangeBestOf = (nextBestOf: 1 | 3 | 5) => {
     setBestOf(nextBestOf);
     setSets((prev) => buildSetsForBestOf(nextBestOf, prev));
     setLiveSavedNotice(null);
@@ -293,9 +305,12 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
     }
   };
 
-  const stageLabel = match.pool
-    ? `${match.stage === 'repool' ? 'Re-Pool' : 'Pool'} ${match.pool}`
-    : match.name || match.roundName || 'Playoff';
+  const stageLabel =
+    match.stage === 'tiebreaker_playoff'
+      ? match.name || (match.pool ? `Pool ${match.pool} · 15-Pt Challenge` : '15-Pt Challenge')
+      : match.pool
+      ? `${match.stage === 'repool' ? 'Re-Pool' : 'Pool'} ${match.pool}`
+      : match.name || match.roundName || 'Playoff';
 
   const venueOptions =
     tournament.venues && tournament.venues.length > 0
@@ -430,6 +445,16 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
             <div className="inline-flex bg-white p-0.5 rounded-lg border border-slate-200 text-[10px] font-bold">
               <button
                 type="button"
+                onClick={() => handleChangeBestOf(1)}
+                className={`px-2 py-1 rounded transition-colors ${
+                  bestOf === 1 ? 'bg-amber-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Single 15-point deciding challenge set (win by 2)"
+              >
+                1×15
+              </button>
+              <button
+                type="button"
                 onClick={() => handleChangeBestOf(3)}
                 className={`px-2 py-1 rounded transition-colors ${
                   bestOf === 3 ? 'bg-t-primary text-t-primary-fg' : 'text-slate-600 hover:text-slate-900'
@@ -453,16 +478,19 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                Set Scores (Submit One Point or One Set at a Time)
+                {bestOf === 1
+                  ? '15-Point Challenge Set (Win by 2, No Cap)'
+                  : 'Set Scores (Submit One Point or One Set at a Time)'}
               </h4>
               <span className="text-[11px] text-slate-500">
-                Use <strong className="text-t-primary">+ / -</strong> or quick <strong className="text-t-primary">25</strong>
+                Use <strong className="text-t-primary">+ / -</strong> or quick{' '}
+                <strong className="text-t-primary">{bestOf === 1 ? '15' : '25'}</strong>
               </span>
             </div>
 
             {sets.map((set, idx) => {
               const setNum = idx + 1;
-              const isDecider = bestOf === 3 ? setNum === 3 : setNum === 5;
+              const isDecider = bestOf === 1 || (bestOf === 3 ? setNum === 3 : setNum === 5);
               const targetPoints = isDecider ? 15 : 25;
               const hasAnyScore = set.team1Score > 0 || set.team2Score > 0;
               const isTied = hasAnyScore && set.team1Score === set.team2Score;
@@ -494,7 +522,7 @@ export const AdminScoreModal: React.FC<AdminScoreModalProps> = ({
                       <span>Set {setNum}</span>
                       {isDecider && (
                         <span className="text-[10px] text-sky-700 font-semibold">
-                          (to 15)
+                          {bestOf === 1 ? '(to 15 · win by 2)' : '(to 15)'}
                         </span>
                       )}
                     </span>

@@ -29,7 +29,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const { tournament, teamsMap, isAdmin, standingsByPool, repoolStandingsByPool } =
     useTournament();
   const [selectedDay, setSelectedDay] = useState<number | 'ALL'>('ALL');
-  const [selectedStage, setSelectedStage] = useState<'ALL' | 'pool' | 'repool' | 'playoffs'>('ALL');
+  const [selectedStage, setSelectedStage] = useState<
+    'ALL' | 'pool' | 'repool' | 'challenge' | 'playoffs'
+  >('ALL');
   const [selectedPool, setSelectedPool] = useState<PoolId | 'ALL'>('ALL');
   const [selectedCourt, setSelectedCourt] = useState<string>('ALL');
   const [selectedTeamId, setSelectedTeamId] = useState<string>('ALL');
@@ -56,6 +58,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
   const hasPools = useMemo(
     () => tournament.matches.some((m) => m.stage === 'pool' || m.stage === 'repool'),
+    [tournament.matches]
+  );
+
+  const hasChallenges = useMemo(
+    () => tournament.matches.some((m) => m.stage === 'tiebreaker_playoff'),
     [tournament.matches]
   );
 
@@ -119,6 +126,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       if (selectedDay !== 'ALL' && m.day !== selectedDay) return false;
       if (selectedStage === 'pool' && m.stage !== 'pool') return false;
       if (selectedStage === 'repool' && m.stage !== 'repool') return false;
+      if (selectedStage === 'challenge' && m.stage !== 'tiebreaker_playoff') return false;
       if (
         selectedStage === 'playoffs' &&
         (m.stage === 'pool' || m.stage === 'repool')
@@ -193,7 +201,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               {hasPools
                 ? `Pool matches: Best of ${tournament.structureConfig?.poolBestOf || 3}`
                 : ''}
-              {hasPools && hasPlayoffs ? ' • ' : ''}
+              {hasPools && hasChallenges ? ' • ' : ''}
+              {hasChallenges ? 'Challenge games: 1 set to 15' : ''}
+              {(hasPools || hasChallenges) && hasPlayoffs ? ' • ' : ''}
               {hasPlayoffs
                 ? `Playoffs: Best of ${tournament.structureConfig?.playoffBestOf || 5}`
                 : ''}
@@ -269,7 +279,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           </div>
 
           {/* Stage Filters */}
-          {(hasPools || hasPlayoffs) && (
+          {(hasPools || hasPlayoffs || hasChallenges) && (
             <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
               <button
                 onClick={() => setSelectedStage('ALL')}
@@ -303,6 +313,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   }`}
                 >
                   Re-Pools
+                </button>
+              )}
+              {hasChallenges && (
+                <button
+                  onClick={() => setSelectedStage('challenge')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                    selectedStage === 'challenge'
+                      ? 'bg-amber-600 text-white shadow-2xs'
+                      : 'text-amber-900 hover:text-amber-950'
+                  }`}
+                >
+                  15-Pt Challenges
                 </button>
               )}
               {hasPlayoffs && (
@@ -439,7 +461,12 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           <span>
                             {isFinal ? 'Game Results' : 'Game Schedule'}:{' '}
                             <strong>
-                              {match.pool
+                              {match.stage === 'tiebreaker_playoff'
+                                ? match.name ||
+                                  (match.pool
+                                    ? `Pool ${match.pool} · 15-Pt Challenge`
+                                    : '15-Pt Challenge')
+                                : match.pool
                                 ? `${match.stage === 'repool' ? 'Re-Pool' : 'Pool'} ${match.pool}`
                                 : match.name || ''}{' '}
                               Match #{match.matchNumber || match.id}
@@ -474,11 +501,30 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     {/* Card Top */}
                     <div className="flex items-center justify-between text-xs pb-3 border-b border-slate-100 flex-wrap gap-2">
                       <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                        <span className="font-extrabold text-t-primary bg-t-accent-soft border border-t-accent/40 px-2.5 py-0.5 rounded-md text-[11px]">
-                          {match.pool
+                        <span
+                          className={`font-extrabold px-2.5 py-0.5 rounded-md text-[11px] ${
+                            match.stage === 'tiebreaker_playoff'
+                              ? 'bg-amber-100 text-amber-950 border border-amber-300'
+                              : 'text-t-primary bg-t-accent-soft border border-t-accent/40'
+                          }`}
+                        >
+                          {match.stage === 'tiebreaker_playoff'
+                            ? match.name ||
+                              (match.pool
+                                ? `Pool ${match.pool} · 15-Pt Challenge`
+                                : '15-Pt Challenge')
+                            : match.pool
                             ? `${match.stage === 'repool' ? 'Re-Pool' : 'Pool'} ${match.pool}`
                             : match.name || match.matchNumber}
                         </span>
+                        {match.stage === 'tiebreaker_playoff' && (
+                          <span className="text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                            {match.bestOf === 1 ? '1 Set to 15' : `Bo${match.bestOf}`}
+                            {match.challengeTargetRank
+                              ? ` · Winner #${match.challengeTargetRank}`
+                              : ''}
+                          </span>
+                        )}
                         {!isBye && (
                           <>
                             <TimeSelector

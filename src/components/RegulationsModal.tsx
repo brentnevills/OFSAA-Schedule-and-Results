@@ -5,6 +5,7 @@ import { DEFAULT_RULES_CONTENT } from '../data/defaultData';
 import {
   DEFAULT_TIEBREAK_CONFIG,
   POINTS_SYSTEM_META,
+  findMatchingTiebreakPreset,
   formatTiebreakStepLabel,
   normalizeTiebreakSteps,
 } from '../utils/tiebreakerEngine';
@@ -22,6 +23,7 @@ export const RegulationsModal: React.FC<RegulationsModalProps> = ({ isOpen, onCl
   const rules = tournament.rulesContent || DEFAULT_RULES_CONTENT;
   const tbConfig = tournament.tiebreakConfig || DEFAULT_TIEBREAK_CONFIG;
   const ptsMeta = POINTS_SYSTEM_META[tbConfig.pointsSystem] || POINTS_SYSTEM_META.match_wins;
+  const matchedPreset = findMatchingTiebreakPreset(tbConfig);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-200">
@@ -92,9 +94,14 @@ export const RegulationsModal: React.FC<RegulationsModalProps> = ({ isOpen, onCl
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-3 h-fit">
-              <div className="flex items-center gap-2 text-xs font-black text-t-primary uppercase tracking-wider border-b border-slate-100 pb-2">
-                <ListOrdered className="w-4 h-4 text-sky-600" />
-                <span>Tiebreaker Sequence ({ptsMeta.colLabel})</span>
+              <div className="flex items-center justify-between gap-2 text-xs font-black text-t-primary uppercase tracking-wider border-b border-slate-100 pb-2">
+                <div className="flex items-center gap-2">
+                  <ListOrdered className="w-4 h-4 text-sky-600" />
+                  <span>Tiebreaker Sequence ({ptsMeta.colLabel})</span>
+                </div>
+                <span className="text-[11px] font-bold normal-case text-slate-600">
+                  {matchedPreset ? matchedPreset.shortLabel : 'Custom'}
+                </span>
               </div>
               <p className="text-xs text-slate-600">{ptsMeta.description}</p>
               <ol className="space-y-1.5 text-xs">

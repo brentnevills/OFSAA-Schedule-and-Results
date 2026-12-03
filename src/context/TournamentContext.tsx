@@ -442,11 +442,13 @@ interface TournamentContextType {
     court: string;
     team1Id: string;
     team2Id: string;
-    bestOf: 3 | 5;
+    bestOf: 1 | 3 | 5;
+    challengeTargetRank?: number;
+    challengeStage?: 'pool' | 'repool';
     roundName?: string;
     bracketSide?: 'championship' | 'consolation';
     roundIndex?: number;
-  }) => Promise<void>;
+  }) => Promise<Match>;
   deleteMatch: (matchId: string) => Promise<void>;
   updateMatchCourt: (matchId: string, court: string) => Promise<void>;
   updateVenues: (venues: string[], applyToMatches?: boolean) => Promise<void>;
@@ -865,6 +867,9 @@ function sanitizeTiebreakConfig(rawTb: any): TiebreakConfig {
   }
 
   return {
+    ...(typeof rawTb.presetId === 'string' && rawTb.presetId.trim()
+      ? { presetId: rawTb.presetId.trim().slice(0, 64) }
+      : {}),
     pointsSystem,
     criteriaOrder,
     steps,
@@ -872,6 +877,9 @@ function sanitizeTiebreakConfig(rawTb: any): TiebreakConfig {
       typeof rawTb.allowPartialResolution === 'boolean'
         ? rawTb.allowPartialResolution
         : true,
+    ...(typeof rawTb.restartOnPartial === 'boolean'
+      ? { restartOnPartial: rawTb.restartOnPartial }
+      : {}),
     playoffSetAdvisory:
       typeof rawTb.playoffSetAdvisory === 'boolean' ? rawTb.playoffSetAdvisory : false,
   };
@@ -3191,9 +3199,29 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         (m) => m.pool === poolId && m.stage === stage
       );
       if (relevantMatches.length === 0) return 'TBD';
-      const allComplete = relevantMatches.every((m) => m.status === 'final');
       const standing = poolMap[poolId]?.[rank - 1];
       if (!standing) return 'TBD';
+
+      // Wait for any unfinished 15-pt Challenge Match tied to this pool rank/team before advancing
+      const pendingChallenges = tournament.matches.filter(
+        (m) =>
+          m.stage === 'tiebreaker_playoff' &&
+          m.pool === poolId &&
+          (!m.challengeStage || m.challengeStage === stage) &&
+          m.status !== 'final'
+      );
+      const isBlockedByChallenge = pendingChallenges.some((cm) => {
+        if (cm.team1Id === standing.teamId || cm.team2Id === standing.teamId) {
+          return true;
+        }
+        if (typeof cm.challengeTargetRank === 'number' && cm.challengeTargetRank >= 1) {
+          return cm.challengeTargetRank === rank || cm.challengeTargetRank + 1 === rank;
+        }
+        return true;
+      });
+      if (isBlockedByChallenge) return 'TBD';
+
+      const allComplete = relevantMatches.every((m) => m.status === 'final');
       if (allComplete || standing.clinchedRank === rank) {
         return standing.teamId;
       }
@@ -5158,16 +5186,19 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     court: string;
     team1Id: string;
     team2Id: string;
-    bestOf: 3 | 5;
+    bestOf: 1 | 3 | 5;
+    challengeTargetRank?: number;
+    challengeStage?: 'pool' | 'repool';
     roundName?: string;
     bracketSide?: 'championship' | 'consolation';
     roundIndex?: number;
-  }) => {
+  }): Promise<Match> => {
     if (tournament.matches.length >= 320) {
       throw new Error('Maximum match limit (320) reached.');
     }
     const nextNum = tournament.matches.length + 1;
-    const id = `CUSTOM-${Date.now().toString(36).slice(-4)}-${nextNum}`;
+    const prefix = matchData.stage === 'tiebreaker_playoff' ? 'CHAL' : 'CUSTOM';
+    const id = `${prefix}-${Date.now().toString(36).slice(-4)}-${nextNum}`;
     const dayLabel =
       tournament.dayLabels?.find((d) => d.day === matchData.day)?.label ||
       `Day ${matchData.day}`;
@@ -5175,9 +5206,9 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const newMatch: Match = {
       id,
       stage: matchData.stage,
-      pool: matchData.pool,
+      ...(matchData.pool ? { pool: matchData.pool } : {}),
       matchNumber: `M${nextNum}`,
-      name: matchData.name || undefined,
+      ...(matchData.name ? { name: matchData.name } : {}),
       day: matchData.day,
       dayLabel,
       time: matchData.time || '9:00 AM',
@@ -5185,9 +5216,13 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       team1Id: matchData.team1Id || 'TBD',
       team2Id: matchData.team2Id || 'TBD',
       bestOf: matchData.bestOf || 3,
-      bracketSide: matchData.bracketSide,
-      roundIndex: matchData.roundIndex,
-      roundName: matchData.roundName,
+      ...(typeof matchData.challengeTargetRank === 'number'
+        ? { challengeTargetRank: matchData.challengeTargetRank }
+        : {}),
+      ...(matchData.challengeStage ? { challengeStage: matchData.challengeStage } : {}),
+      ...(matchData.bracketSide ? { bracketSide: matchData.bracketSide } : {}),
+      ...(typeof matchData.roundIndex === 'number' ? { roundIndex: matchData.roundIndex } : {}),
+      ...(matchData.roundName ? { roundName: matchData.roundName } : {}),
       status: 'scheduled',
       sets: [],
     };
@@ -5196,6 +5231,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       ...tournament,
       matches: [...tournament.matches, newMatch],
     });
+    return newMatch;
   };
 
   const deleteMatch = async (matchId: string) => {

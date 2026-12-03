@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Match } from '../types/tournament';
 import { useTournament } from '../context/TournamentContext';
 import { TeamLogo } from './TeamLogo';
-import { Trophy, Medal, Edit3, Award, Download, Sparkles } from 'lucide-react';
+import { Trophy, Medal, Edit3, Award, Download, Sparkles, ShieldAlert } from 'lucide-react';
 import { GymSelector } from './GymSelector';
 import { TimeSelector } from './TimeSelector';
 
@@ -131,6 +131,14 @@ export const PlayoffsView: React.FC<PlayoffsViewProps> = ({
     activePlayoffTab === 'consolation' && !hasConsolation
       ? 'championship'
       : activePlayoffTab;
+
+  const pendingChallengeMatches = useMemo(
+    () =>
+      tournament.matches.filter(
+        (m) => m.stage === 'tiebreaker_playoff' && m.status !== 'final'
+      ),
+    [tournament.matches]
+  );
 
   const roundsToRender = effectiveTab === 'championship' ? champRounds : consolRounds;
 
@@ -400,6 +408,49 @@ export const PlayoffsView: React.FC<PlayoffsViewProps> = ({
           )}
         </div>
       </div>
+
+      {pendingChallengeMatches.length > 0 && (
+        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 shadow-2xs space-y-2">
+          <div className="flex items-center gap-2 text-xs font-black text-amber-950 uppercase tracking-wider">
+            <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>Pending 15-Point Challenge Match — Winner Advances Automatically</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {pendingChallengeMatches.map((cm) => {
+              const t1 = teamsMap.get(cm.team1Id);
+              const t2 = teamsMap.get(cm.team2Id);
+              const t1Name = t1?.schoolName || t1?.name || cm.team1Id;
+              const t2Name = t2?.schoolName || t2?.name || cm.team2Id;
+              return (
+                <div
+                  key={cm.id}
+                  className="bg-white border border-amber-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 truncate">
+                      {cm.pool ? `Pool ${cm.pool}: ` : ''}
+                      {t1Name} vs {t2Name}
+                    </div>
+                    <div className="text-[11px] text-amber-900">
+                      {cm.dayLabel || `Day ${cm.day}`} · {cm.time} · {cm.court}
+                      {cm.challengeTargetRank ? ` · Winner takes #${cm.challengeTargetRank}` : ''}
+                    </div>
+                  </div>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenScoreModal(cm)}
+                      className="px-2.5 py-1 rounded-lg bg-t-primary text-t-primary-fg font-bold text-[11px] shrink-0"
+                    >
+                      Score
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Podium Banner when Champion Crowned */}
       {effectiveTab === 'championship' && champTeam && (

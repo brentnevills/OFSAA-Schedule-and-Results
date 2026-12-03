@@ -247,7 +247,7 @@ export const ExportResultsModal: React.FC<ExportResultsModalProps> = ({
               </>
             ) : (
               <span className="text-slate-400">
-                Best of {match.bestOf} · {match.dayLabel}
+                {match.bestOf === 1 ? '1 Set to 15' : `Best of ${match.bestOf}`} · {match.dayLabel}
               </span>
             )}
           </div>

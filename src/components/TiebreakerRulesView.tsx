@@ -6,6 +6,7 @@ import {
   POINTS_SYSTEM_META,
   TIEBREAK_METRIC_META,
   TIEBREAK_SCOPE_META,
+  findMatchingTiebreakPreset,
   normalizeTiebreakSteps,
 } from '../utils/tiebreakerEngine';
 import { DEFAULT_RULES_CONTENT } from '../data/defaultData';
@@ -27,6 +28,7 @@ export const TiebreakerRulesView: React.FC = () => {
   const rules = tournament.rulesContent || DEFAULT_RULES_CONTENT;
   const tbConfig = tournament.tiebreakConfig || DEFAULT_TIEBREAK_CONFIG;
   const ptsMeta = POINTS_SYSTEM_META[tbConfig.pointsSystem] || POINTS_SYSTEM_META.match_wins;
+  const matchedPreset = findMatchingTiebreakPreset(tbConfig);
 
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState<TournamentRulesConfig>(rules);
@@ -333,12 +335,17 @@ export const TiebreakerRulesView: React.FC = () => {
               </div>
 
               <div className="p-5 space-y-4 text-xs">
-                <div className="bg-t-accent-soft border border-t-accent/40 rounded-xl p-3.5">
-                  <div className="text-[10px] font-black uppercase tracking-wider text-t-primary opacity-75">
-                    Primary Standings Ranking Metric
+                <div className="bg-t-accent-soft border border-t-accent/40 rounded-xl p-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-t-primary opacity-75">
+                      Primary Standings Ranking Metric
+                    </span>
+                    <span className="text-[11px] font-bold text-t-primary">
+                      {matchedPreset ? matchedPreset.shortLabel : 'Custom Protocol'}
+                    </span>
                   </div>
-                  <div className="font-black text-sm text-t-primary mt-0.5">{ptsMeta.label}</div>
-                  <p className="text-slate-600 mt-1 leading-relaxed">{ptsMeta.description}</p>
+                  <div className="font-black text-sm text-t-primary">{ptsMeta.label}</div>
+                  <p className="text-slate-600 leading-relaxed">{ptsMeta.description}</p>
                 </div>
 
                 <div>
@@ -390,10 +397,12 @@ export const TiebreakerRulesView: React.FC = () => {
 
                 <div className="pt-2 border-t border-slate-100 space-y-1 text-[11px] text-slate-600">
                   <div>
-                    <strong className="text-slate-800">Multi-way Partial Separation:</strong>{' '}
-                    {tbConfig.allowPartialResolution
-                      ? 'Enabled (sub-groups continue down the sequence independently).'
-                      : 'Disabled (strictly applies next step to whole group).'}
+                    <strong className="text-slate-800">3+ Team Partial Breaks:</strong>{' '}
+                    {tbConfig.allowPartialResolution === false
+                      ? 'Disabled (strictly applies next step to whole tied group).'
+                      : tbConfig.restartOnPartial === false
+                      ? 'Continue sequentially down list without restarting at Step 1 (OVA rule).'
+                      : 'Re-evaluates remaining tied teams starting back at Step 1 (OFSAA / USAV rule).'}
                   </div>
                   <div>
                     <strong className="text-slate-800">Playoff Set Advisory:</strong>{' '}
