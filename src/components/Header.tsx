@@ -84,7 +84,7 @@ export const Header: React.FC<HeaderProps> = ({
               <>
                 <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-900">
                   <Eye className="w-3.5 h-3.5 text-sky-700" />
-                  <span>Interactive Preview · Full Edit Sandbox</span>
+                  <span>Setup Preview · Scoring Locked</span>
                 </span>
                 <button
                   type="button"

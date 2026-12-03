@@ -189,17 +189,17 @@ function TournamentApp() {
               <Eye className="w-4 h-4 text-sky-700 shrink-0 mt-0.5 sm:mt-0" />
               <div>
                 <span className="font-bold text-[#0b2341]">
-                  Interactive Preview Sandbox (Full Editing Enabled)
+                  Setup Preview Mode (Scoring Locked Until Upload)
                 </span>{' '}
                 <span className="text-slate-600">
-                  Add teams, upload logos, edit courts/schedules, and enter test scores. Every edit auto-saves locally
+                  Add teams, upload logos, customize branding, tiebreakers, courts, and schedule times. Match score entry unlocks once you pay and upload live. Auto-saved locally
                   {previewLastSavedAt
                     ? ` (${new Date(previewLastSavedAt).toLocaleTimeString([], {
                         hour: '2-digit',
                         minute: '2-digit',
                       })})`
                     : ''}
-                  {' '}so you can pay and upload live anytime.
+                  .
                 </span>
                 {uploadError && (
                   <div className="mt-1 text-rose-700 font-semibold">{uploadError}</div>
@@ -290,7 +290,9 @@ function TournamentApp() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         {activeTab === 'standings' && (
           <PoolStandingsView
-            onOpenScoreModal={(m) => setScoreModalMatch(m)}
+            onOpenScoreModal={(m) => {
+              if (!isPreviewMode) setScoreModalMatch(m);
+            }}
             onOpenTeamModal={(tId) => setEditTeamId(tId)}
             onViewTiebreakerRules={() => setActiveTab('tiebreakers')}
             onNavigateToMatch={handleNavigateToMatch}
@@ -300,7 +302,9 @@ function TournamentApp() {
 
         {activeTab === 'schedule' && (
           <ScheduleView
-            onOpenScoreModal={(m) => setScoreModalMatch(m)}
+            onOpenScoreModal={(m) => {
+              if (!isPreviewMode) setScoreModalMatch(m);
+            }}
             onOpenLogin={() => {
               if (!isPreviewMode) setIsLoginOpen(true);
             }}
@@ -313,7 +317,9 @@ function TournamentApp() {
 
         {activeTab === 'playoffs' && (
           <PlayoffsView
-            onOpenScoreModal={(m) => setScoreModalMatch(m)}
+            onOpenScoreModal={(m) => {
+              if (!isPreviewMode) setScoreModalMatch(m);
+            }}
             onOpenLogin={() => {
               if (!isPreviewMode) setIsLoginOpen(true);
             }}
@@ -329,7 +335,9 @@ function TournamentApp() {
 
         {activeTab === 'admin' && (
           <ConvenorAdminView
-            onOpenScoreModal={(m) => setScoreModalMatch(m)}
+            onOpenScoreModal={(m) => {
+              if (!isPreviewMode) setScoreModalMatch(m);
+            }}
             onOpenTeamModal={(tId) => setEditTeamId(tId)}
           />
         )}
@@ -465,7 +473,7 @@ function TournamentApp() {
       />
 
       <AdminScoreModal
-        match={scoreModalMatch}
+        match={isPreviewMode ? null : scoreModalMatch}
         onClose={() => setScoreModalMatch(null)}
         onSaved={(msg) => setTeamSaveToast(msg)}
       />

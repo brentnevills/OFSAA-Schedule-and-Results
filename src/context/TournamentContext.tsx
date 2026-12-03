@@ -5489,6 +5489,11 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     notes?: string,
     court?: string
   ) => {
+    if (isPreviewModeRef.current) {
+      throw new Error(
+        'Score entry is disabled in Setup Preview Mode. Purchase and upload live to record match scores.'
+      );
+    }
     const updatedMatches = tournament.matches.map((m) => {
       if (m.id !== matchId) return m;
 
@@ -5510,22 +5515,37 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const updateMatch = async (matchId: string, updates: Partial<Match>) => {
+    const safeUpdates: Partial<Match> = isPreviewModeRef.current
+      ? (({
+          sets: _s,
+          status: _st,
+          team1SetsWon: _w1,
+          team2SetsWon: _w2,
+          winnerId: _wi,
+          loserId: _li,
+          ...setupFields
+        }) => setupFields)(updates)
+      : updates;
+
     const updatedMatches = tournament.matches.map((m) => {
       if (m.id !== matchId) return m;
-      const merged = { ...m, ...updates };
-      if (updates.day !== undefined && !updates.dayLabel) {
+      const merged = { ...m, ...safeUpdates };
+      if (safeUpdates.day !== undefined && !safeUpdates.dayLabel) {
         merged.dayLabel =
-          tournament.dayLabels?.find((d) => d.day === updates.day)?.label || `Day ${updates.day}`;
+          tournament.dayLabels?.find((d) => d.day === safeUpdates.day)?.label ||
+          `Day ${safeUpdates.day}`;
       }
-      if (merged.status !== 'final') {
-        merged.winnerId = undefined;
-        merged.loserId = undefined;
-      } else if (updates.sets || updates.bestOf || updates.status) {
-        const calc = calculateSetsAndPoints(merged);
-        merged.team1SetsWon = calc.team1Sets;
-        merged.team2SetsWon = calc.team2Sets;
-        merged.winnerId = calc.winnerId;
-        merged.loserId = calc.loserId;
+      if (!isPreviewModeRef.current) {
+        if (merged.status !== 'final') {
+          merged.winnerId = undefined;
+          merged.loserId = undefined;
+        } else if (safeUpdates.sets || safeUpdates.bestOf || safeUpdates.status) {
+          const calc = calculateSetsAndPoints(merged);
+          merged.team1SetsWon = calc.team1Sets;
+          merged.team2SetsWon = calc.team2Sets;
+          merged.winnerId = calc.winnerId;
+          merged.loserId = calc.loserId;
+        }
       }
       return merged;
     });
@@ -5648,6 +5668,11 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const resetMatchScore = async (matchId: string) => {
+    if (isPreviewModeRef.current) {
+      throw new Error(
+        'Score editing is disabled in Setup Preview Mode. Purchase and upload live to record or reset scores.'
+      );
+    }
     const updatedMatches = tournament.matches.map((m) => {
       if (m.id !== matchId) return m;
       return {

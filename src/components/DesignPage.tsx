@@ -1804,7 +1804,7 @@ export const DesignPage: React.FC = () => {
                         className="w-full py-2.5 px-4 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[#0b2341] font-bold text-xs flex items-center justify-center gap-2 transition-colors"
                       >
                         <Eye className="w-4 h-4 text-sky-600" />
-                        <span>Open Full Interactive Preview</span>
+                        <span>Preview Tournament Setup</span>
                       </button>
 
                       {isAuthenticated && !canCreateTournament ? (
@@ -1850,7 +1850,7 @@ export const DesignPage: React.FC = () => {
                     </div>
 
                     <p className="text-[11px] text-slate-500 text-center leading-relaxed">
-                      In Interactive Preview Mode you can enter teams, upload logos, customize schedules, enter test scores, and save your draft locally — then upload live right after paying.
+                      In Setup Preview Mode you can customize teams, upload logos, edit schedules, courts, and tiebreakers, and save your draft locally before paying. Score entry unlocks once uploaded live.
                     </p>
                   </div>
                 </div>
@@ -1909,9 +1909,6 @@ export const DesignPage: React.FC = () => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {savedPreviewDrafts.map((draft) => {
                   const confirmedTeams = draft.tournament.teams.filter((t) => t.isQualified).length;
-                  const scoredMatches = draft.tournament.matches.filter(
-                    (m) => m.status === 'final' || (m.sets && m.sets.length > 0)
-                  ).length;
                   const canUploadNow = isAuthenticated && (canCreateTournament || isSuperAdmin);
                   const primaryColor = draft.tournament.theme?.primary || '#0b2341';
                   const accentColor = draft.tournament.theme?.accent || '#38bdf8';
@@ -1951,7 +1948,7 @@ export const DesignPage: React.FC = () => {
                               {draft.name}
                             </div>
                             <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
-                              {confirmedTeams}/{draft.tournament.teams.length} teams · {scoredMatches}/{draft.tournament.matches.length} matches scored
+                              {confirmedTeams}/{draft.tournament.teams.length} teams · {draft.tournament.matches.length} scheduled matches
                             </div>
                             <div className="text-[11px] text-slate-400 mt-0.5 font-mono tabular-nums">
                               Saved {new Date(draft.updatedAt).toLocaleString([], {
@@ -2923,8 +2920,7 @@ export const DesignPage: React.FC = () => {
                         <div className="p-2.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px] text-sky-900">
                           <strong>Draft Ready:</strong> After paying, click{' '}
                           <strong>Upload Live</strong> above to publish{' '}
-                          <strong>{savedPreviewDrafts[0].name}</strong> with all edited teams &amp;
-                          scores intact.
+                          <strong>{savedPreviewDrafts[0].name}</strong> with your configured teams, schedule, courts, and branding intact.
                         </div>
                       )}
 

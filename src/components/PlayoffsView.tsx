@@ -62,7 +62,7 @@ export const PlayoffsView: React.FC<PlayoffsViewProps> = ({
   onOpenLogin,
   onOpenExport,
 }) => {
-  const { tournament, teamsMap, isAdmin } = useTournament();
+  const { tournament, teamsMap, isAdmin, isPreviewMode } = useTournament();
   const [activePlayoffTab, setActivePlayoffTab] = useState<'championship' | 'consolation'>(
     'championship'
   );
@@ -279,7 +279,7 @@ export const PlayoffsView: React.FC<PlayoffsViewProps> = ({
             )}
           </div>
 
-          {isAdmin && !isByeMatch && (
+          {isAdmin && !isPreviewMode && !isByeMatch && (
             <button
               onClick={() => onOpenScoreModal(match)}
               className="text-xs font-bold text-t-primary bg-t-accent-soft px-2.5 py-1 rounded-md border border-t-accent/40 flex items-center gap-1 transition-opacity hover:opacity-85 shrink-0"
@@ -436,7 +436,7 @@ export const PlayoffsView: React.FC<PlayoffsViewProps> = ({
                       {cm.challengeTargetRank ? ` · Winner takes #${cm.challengeTargetRank}` : ''}
                     </div>
                   </div>
-                  {isAdmin && (
+                  {isAdmin && !isPreviewMode && (
                     <button
                       type="button"
                       onClick={() => onOpenScoreModal(cm)}

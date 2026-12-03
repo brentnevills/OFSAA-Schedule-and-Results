@@ -52,6 +52,7 @@ export const PoolStandingsView: React.FC<PoolStandingsViewProps> = ({
     standingsByPool,
     repoolStandingsByPool,
     isAdmin,
+    isPreviewMode,
     teamsMap,
     addCustomMatch,
     deleteMatch,
@@ -929,7 +930,7 @@ export const PoolStandingsView: React.FC<PoolStandingsViewProps> = ({
                         <ExternalLink className="w-3 h-3" />
                       </button>
 
-                      {isAdmin && (
+                      {isAdmin && !isPreviewMode && (
                         <>
                           <button
                             type="button"
@@ -1065,7 +1066,7 @@ export const PoolStandingsView: React.FC<PoolStandingsViewProps> = ({
                                     info →
                                   </span>
                                 </button>
-                                {isAdmin && (
+                                {isAdmin && !isPreviewMode && (
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -1118,7 +1119,7 @@ export const PoolStandingsView: React.FC<PoolStandingsViewProps> = ({
                                   <ExternalLink className="w-2.5 h-2.5 opacity-70" />
                                 </span>
                               </button>
-                              {isAdmin && (
+                              {isAdmin && !isPreviewMode && (
                                 <button
                                   type="button"
                                   onClick={(e) => {

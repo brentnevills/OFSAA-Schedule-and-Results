@@ -427,14 +427,56 @@ export const SiteAdminSettingsPage: React.FC = () => {
     }
   };
 
+  const pricingSectionRef = useRef<HTMLElement | null>(null);
+
   const handleSaveBillingConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     setBillingMsg(null);
+
+    const parsedAnnual = Number(annualFeeDollars);
+    const parsedAllAccess = Number(allAccessFeeDollars);
+    const parsedPerTourn = Number(perTournamentDollars);
+    const parsedIndividual = Number(individualFeeDollars);
+
+    if (
+      !Number.isFinite(parsedAnnual) ||
+      !Number.isFinite(parsedAllAccess) ||
+      !Number.isFinite(parsedPerTourn) ||
+      !Number.isFinite(parsedIndividual) ||
+      parsedAnnual < 0 ||
+      parsedAllAccess < 0 ||
+      parsedPerTourn < 0 ||
+      parsedIndividual < 0
+    ) {
+      setBillingMsg({
+        text: 'Please enter valid non-negative dollar amounts for every pricing field.',
+        error: true,
+      });
+      return;
+    }
+
+    const annualCents = Math.round(parsedAnnual * 100);
+    const allAccessCents = Math.round(parsedAllAccess * 100);
+    const perTournCents = Math.round(parsedPerTourn * 100);
+    const individualCents = Math.round(parsedIndividual * 100);
+
+    if (annualCents > 100_000_000 || allAccessCents > 100_000_000) {
+      setBillingMsg({
+        text: 'Annual organization fees cannot exceed $1,000,000.00.',
+        error: true,
+      });
+      return;
+    }
+
+    if (perTournCents > 10_000_000 || individualCents > 10_000_000) {
+      setBillingMsg({
+        text: 'Per-tournament fees cannot exceed $100,000.00.',
+        error: true,
+      });
+      return;
+    }
+
     setIsSavingBillingCfg(true);
-    const annualCents = Math.max(0, Math.round((parseFloat(annualFeeDollars) || 0) * 100));
-    const allAccessCents = Math.max(0, Math.round((parseFloat(allAccessFeeDollars) || 0) * 100));
-    const perTournCents = Math.max(0, Math.round((parseFloat(perTournamentDollars) || 0) * 100));
-    const individualCents = Math.max(0, Math.round((parseFloat(individualFeeDollars) || 0) * 100));
     const res = await saveBillingConfig({
       defaultAnnualFeeCents: annualCents,
       defaultAllAccessFeeCents: allAccessCents,
@@ -447,7 +489,9 @@ export const SiteAdminSettingsPage: React.FC = () => {
     });
     setIsSavingBillingCfg(false);
     if (res.ok) {
-      setBillingMsg({ text: 'Saved organization licensing, individual pass & per-tournament fee schedule.' });
+      setBillingMsg({
+        text: `Saved pricing: Individual ${formatCurrencyCents(individualCents, billingCurrency)}, Code Rate ${formatCurrencyCents(perTournCents, billingCurrency)}, Org Solo ${formatCurrencyCents(annualCents, billingCurrency)} (+${formatCurrencyCents(allAccessCents, billingCurrency)} All-Access).`,
+      });
     } else {
       setBillingMsg({ text: res.error || 'Failed to save billing schedule.', error: true });
     }
@@ -937,9 +981,23 @@ export const SiteAdminSettingsPage: React.FC = () => {
             <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0b2341] tracking-tight">
               Main Site Administrator Settings
             </h1>
-            <p className="text-sm text-slate-600 max-w-2xl">
-              Signed in as <strong className="text-slate-900">{userDisplayName || userEmail}</strong> ({userEmail || MAIN_SITE_ADMIN_EMAIL}). Control tournament creation permissions, annual league licenses, organizer per-tournament fees, and hosted events.
-            </p>
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <p className="text-sm text-slate-600 max-w-2xl">
+                Signed in as <strong className="text-slate-900">{userDisplayName || userEmail}</strong> ({userEmail || MAIN_SITE_ADMIN_EMAIL}). Manage creator access, platform pricing, organization licenses, and hosted events.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSection('billing');
+                  window.setTimeout(() => {
+                    pricingSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 50);
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-[#0b2341] hover:bg-[#07172b] text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
+              >
+                Edit Platform Pricing
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
@@ -982,8 +1040,8 @@ export const SiteAdminSettingsPage: React.FC = () => {
               id: 'billing' as const,
               label:
                 billingMetrics.pendingRequests.length > 0
-                  ? `Leagues & Fee Billing (${billingMetrics.pendingRequests.length} Pending)`
-                  : 'Leagues & Fee Billing',
+                  ? `Pricing, Leagues & Billing (${billingMetrics.pendingRequests.length} Pending)`
+                  : 'Pricing, Leagues & Billing',
               icon: <CreditCard className="w-4 h-4" />,
             },
             {
@@ -1459,14 +1517,17 @@ export const SiteAdminSettingsPage: React.FC = () => {
             )}
 
             {/* Default Fee Schedule & Enforcement */}
-            <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
+            <section
+              ref={pricingSectionRef}
+              className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5"
+            >
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 pb-4">
                 <div>
                   <h2 className="font-display text-lg font-bold text-[#0b2341]">
-                    Default Organizer Fee &amp; Licensing Schedule
+                    Pricing &amp; Licensing Schedule
                   </h2>
                   <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                    Firebase hosting charges stay on your admin account. Set the annual league licensing fee and default per-tournament organizer fee.
+                    Update platform pricing across the home page, checkout, and organizer passes. Changes apply immediately site-wide.
                   </p>
                 </div>
 
@@ -1506,6 +1567,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
                       type="number"
                       step="0.01"
                       min="0"
+                      max="100000"
                       required
                       value={individualFeeDollars}
                       onChange={(e) => setIndividualFeeDollars(e.target.value)}
@@ -1521,6 +1583,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
                       type="number"
                       step="0.01"
                       min="0"
+                      max="100000"
                       required
                       value={perTournamentDollars}
                       onChange={(e) => setPerTournamentDollars(e.target.value)}
@@ -1536,6 +1599,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
                       type="number"
                       step="0.01"
                       min="0"
+                      max="1000000"
                       required
                       value={annualFeeDollars}
                       onChange={(e) => setAnnualFeeDollars(e.target.value)}
@@ -1551,6 +1615,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
                       type="number"
                       step="0.01"
                       min="0"
+                      max="1000000"
                       required
                       value={allAccessFeeDollars}
                       onChange={(e) => setAllAccessFeeDollars(e.target.value)}
@@ -2556,12 +2621,14 @@ export const SiteAdminSettingsPage: React.FC = () => {
                     onChange={(e) => setLedgerLeagueFilter(e.target.value)}
                     className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800"
                   >
-                    <option value="all">All Leagues</option>
+                    <option value="all">All Accounts &amp; Leagues</option>
                     {leagues.map((l) => (
                       <option key={l.id} value={l.id}>
                         {l.shortCode} — {l.name}
                       </option>
                     ))}
+                    <option value="individual_pass">Individual Passes</option>
+                    <option value="organizer_pass">Code / Organizer Passes</option>
                     <option value="independent">Independent Organizers</option>
                   </select>
 

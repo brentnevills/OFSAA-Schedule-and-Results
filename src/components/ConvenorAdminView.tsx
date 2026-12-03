@@ -782,11 +782,13 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
           </h2>
           <div className="flex flex-wrap items-center gap-2 mt-1">
             <p className="text-xs opacity-85">
-              Customize branding, color palette, tournament format, rules, tiebreakers, schedules, and live scores.
+              {isPreviewMode
+                ? 'Customize teams, branding, color palette, format, rules, tiebreakers, courts, and schedule setup.'
+                : 'Customize branding, color palette, tournament format, rules, tiebreakers, schedules, and live scores.'}
             </p>
             {isPreviewMode ? (
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-sky-200 bg-sky-950/60 border border-sky-400/40 px-2 py-0.5 rounded-md">
-                <span>Local Preview Sandbox · Auto-saved</span>
+                <span>Setup Preview · Score Entry Locked Until Upload</span>
               </span>
             ) : isCloudConnected ? (
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 bg-emerald-950/60 border border-emerald-500/40 px-2 py-0.5 rounded-md">
@@ -868,7 +870,7 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
                 Spectator Share Link Generates Upon Upload
               </div>
               <div className="text-[11px] text-slate-500">
-                Customize teams, logos, schedules, and test scores here now. Your public link activates automatically when you upload live after paying.
+                Customize teams, logos, format, tiebreakers, courts, and schedule times here now. Score entry is disabled in setup preview and unlocks automatically when you upload live after paying.
               </div>
             </div>
           </div>
@@ -960,7 +962,9 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
             },
             {
               id: 'scores',
-              label: `2. Scores & Matches (${tournament.matches.length})`,
+              label: isPreviewMode
+                ? `2. Match Setup (${tournament.matches.length})`
+                : `2. Scores & Matches (${tournament.matches.length})`,
               icon: Edit3,
             },
             {
@@ -1185,10 +1189,12 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-black text-t-primary uppercase tracking-wider">
-                      Scorekeeper &amp; Custom Matches
+                      {isPreviewMode ? 'Match Schedule Setup & Custom Matches' : 'Scorekeeper & Custom Matches'}
                     </h3>
                     <p className="text-xs text-slate-600 mt-0.5">
-                      Tap any match to enter set scores. Standings and advancing brackets update automatically.
+                      {isPreviewMode
+                        ? 'Preview match pairings, adjust court and time assignments, or add custom matches. Score input is locked until purchase.'
+                        : 'Tap any match to enter set scores. Standings and advancing brackets update automatically.'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 self-start sm:self-auto">
@@ -1509,13 +1515,17 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
                     return (
                       <div
                         key={m.id}
-                        onClick={() => onOpenScoreModal(m)}
-                        className={`p-3.5 rounded-xl border cursor-pointer transition-all flex flex-col justify-between gap-2.5 ${
+                        onClick={() => {
+                          if (!isPreviewMode) onOpenScoreModal(m);
+                        }}
+                        className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between gap-2.5 ${
+                          isPreviewMode ? '' : 'cursor-pointer hover:border-t-accent'
+                        } ${
                           isFinal
-                            ? 'bg-slate-50 border-slate-200 hover:border-t-accent'
+                            ? 'bg-slate-50 border-slate-200'
                             : isLive
-                            ? 'bg-amber-50/40 border-amber-300 hover:border-t-accent shadow-2xs'
-                            : 'bg-white border-slate-200 hover:border-t-accent shadow-2xs'
+                            ? 'bg-amber-50/40 border-amber-300 shadow-2xs'
+                            : 'bg-white border-slate-200 shadow-2xs'
                         }`}
                       >
                         <div className="flex items-center justify-between text-[11px] text-slate-500 gap-2">
@@ -1613,17 +1623,23 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => onOpenScoreModal(m)}
-                              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-colors shrink-0 ${
-                                isFinal
-                                  ? 'bg-slate-100 hover:bg-slate-200 text-t-primary border border-slate-200'
-                                  : 'bg-t-primary hover-bg-t-primary-dark text-t-primary-fg shadow-2xs'
-                              }`}
-                            >
-                              {isFinal ? 'Edit Score' : 'Enter Score'}
-                            </button>
+                            {isPreviewMode ? (
+                              <span className="text-[11px] font-semibold text-slate-500 px-2 py-1">
+                                Scoring locked in preview
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onOpenScoreModal(m)}
+                                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-colors shrink-0 ${
+                                  isFinal
+                                    ? 'bg-slate-100 hover:bg-slate-200 text-t-primary border border-slate-200'
+                                    : 'bg-t-primary hover-bg-t-primary-dark text-t-primary-fg shadow-2xs'
+                                }`}
+                              >
+                                {isFinal ? 'Edit Score' : 'Enter Score'}
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -2080,13 +2096,19 @@ export const ConvenorAdminView: React.FC<ConvenorAdminViewProps> = ({
                             </select>
                           </td>
                           <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => onOpenScoreModal(m)}
-                              className="px-2.5 py-1 bg-slate-100 hover:bg-t-accent-soft text-t-primary font-bold border border-slate-200 rounded-lg text-xs"
-                            >
-                              Edit / Score
-                            </button>
+                            {isPreviewMode ? (
+                              <span className="text-[11px] font-semibold text-slate-400">
+                                Scoring locked
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onOpenScoreModal(m)}
+                                className="px-2.5 py-1 bg-slate-100 hover:bg-t-accent-soft text-t-primary font-bold border border-slate-200 rounded-lg text-xs"
+                              >
+                                Edit / Score
+                              </button>
+                            )}
                           </td>
                         </tr>
                       );

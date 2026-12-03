@@ -26,7 +26,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   returnToStandingsPool,
   onReturnToStandings,
 }) => {
-  const { tournament, teamsMap, isAdmin, standingsByPool, repoolStandingsByPool } =
+  const { tournament, teamsMap, isAdmin, isPreviewMode, standingsByPool, repoolStandingsByPool } =
     useTournament();
   const [selectedDay, setSelectedDay] = useState<number | 'ALL'>('ALL');
   const [selectedStage, setSelectedStage] = useState<
@@ -243,7 +243,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             <span className="flex items-center gap-1.5 font-medium">
               <ShieldCheck className="w-4 h-4 text-sky-600 shrink-0" />
               <span>
-                <strong>Convenor Control:</strong> Click any match time or gym badge to update it inline, or click <strong>Score</strong> to enter set results.
+                {isPreviewMode ? (
+                  <>
+                    <strong>Setup Preview:</strong> Click any match time or gym badge to preview schedule adjustments. Score entry is locked until uploaded live.
+                  </>
+                ) : (
+                  <>
+                    <strong>Convenor Control:</strong> Click any match time or gym badge to update it inline, or click <strong>Score</strong> to enter set results.
+                  </>
+                )}
               </span>
             </span>
           </div>
@@ -566,7 +574,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           </span>
                         )}
 
-                        {isAdmin && !isBye && (
+                        {isAdmin && !isPreviewMode && !isBye && (
                           <button
                             onClick={() => onOpenScoreModal(match)}
                             className="text-xs font-bold text-t-primary hover:bg-t-accent-soft bg-slate-100 px-2.5 py-1 rounded-md border border-slate-200 flex items-center gap-1 transition-colors"
