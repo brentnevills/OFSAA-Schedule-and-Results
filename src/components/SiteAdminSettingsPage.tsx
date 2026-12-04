@@ -1391,7 +1391,7 @@ export const SiteAdminSettingsPage: React.FC = () => {
                 </div>
                 <p className="text-slate-700 leading-relaxed max-w-3xl">
                   <strong>1) Individual Tournament Pass (No Org License)</strong> lets organizers without an organization license purchase single-event access at the higher individual rate.{' '}
-                  <strong>2) Annual Organization License</strong> covers organization access with lower per-event fees for member tournaments.
+                  <strong>2) Annual Organization License</strong> covers organization access with lower per-event fees for member tournaments and includes hand-testing of the tiebreaker and format before any tournament.
                 </p>
               </div>
               <div className="shrink-0 bg-white border border-sky-200 rounded-xl px-4 py-2.5 text-right">

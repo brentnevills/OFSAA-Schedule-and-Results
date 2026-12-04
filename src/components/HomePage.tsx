@@ -510,6 +510,13 @@ export const HomePage: React.FC = () => {
                   <li className="flex items-start gap-2">
                     <Check className="w-3.5 h-3.5 text-sky-400 shrink-0 mt-0.5" />
                     <span>
+                      Tiebreaker &amp; format hand-tested before any tournament so everything runs
+                      seamlessly
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <Check className="w-3.5 h-3.5 text-sky-400 shrink-0 mt-0.5" />
+                    <span>
                       Member rate of{' '}
                       {formatCurrencyCents(perEventCodeFeeCents, billingConfig.currency)} per
                       tournament

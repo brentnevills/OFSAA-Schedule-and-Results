@@ -2299,12 +2299,12 @@ export const DesignPage: React.FC = () => {
                                   Annual Organization License
                                 </div>
                                 <div className="text-[11px] text-slate-500 mt-0.5">
-                                  For leagues &amp; athletic associations (member hosts pay{' '}
+                                  Member hosts pay{' '}
                                   {formatCurrencyCents(
                                     billingConfig.defaultPerTournamentFeeCents,
                                     billingConfig.currency
                                   )}
-                                  /event)
+                                  /event · Tiebreaker &amp; format hand-tested before any tournament
                                 </div>
                               </div>
                             </div>
@@ -2512,8 +2512,10 @@ export const DesignPage: React.FC = () => {
                             /yr
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-600">
-                          Includes annual organization access. Member tournaments pay the lower{' '}
+                        <p className="text-[11px] text-slate-600 leading-relaxed">
+                          Includes annual organization access, plus your tiebreaker and format
+                          hand-tested before any tournament to ensure it works seamlessly. Member
+                          tournaments pay the lower{' '}
                           <span className="font-mono font-semibold text-slate-800">
                             {formatCurrencyCents(
                               billingConfig.defaultPerTournamentFeeCents,
@@ -2792,6 +2794,15 @@ export const DesignPage: React.FC = () => {
                             Included ($0.00)
                           </span>
                         </div>
+
+                        {(reqType === 'new_league' || reqType === 'annual_renewal') && (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-600">Tiebreaker &amp; Format QA</span>
+                            <span className="font-semibold text-emerald-700 text-right">
+                              Hand-tested pre-tournament
+                            </span>
+                          </div>
+                        )}
 
                         <div className="pt-2.5 border-t border-slate-200 flex items-baseline justify-between gap-2">
                           <span className="font-display font-bold text-sm text-[#0b2341]">
