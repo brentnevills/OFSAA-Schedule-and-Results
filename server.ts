@@ -368,15 +368,15 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
   const defaultAnnualCents =
     typeof billingCfgDoc?.defaultAnnualFeeCents === 'number'
       ? billingCfgDoc.defaultAnnualFeeCents
-      : 25000;
+      : 120000;
   const defaultPerEventCents =
     typeof billingCfgDoc?.defaultPerTournamentFeeCents === 'number'
       ? billingCfgDoc.defaultPerTournamentFeeCents
-      : 2500;
+      : 8000;
   const defaultIndividualCents =
     typeof billingCfgDoc?.defaultIndividualTournamentFeeCents === 'number'
       ? billingCfgDoc.defaultIndividualTournamentFeeCents
-      : 5000;
+      : 30000;
   const authoritativeCurrency =
     billingCfgDoc?.currency === 'USD'
       ? 'USD'

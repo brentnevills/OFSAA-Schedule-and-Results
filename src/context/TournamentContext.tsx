@@ -128,9 +128,9 @@ export type DesignPlanTarget =
   | 'new_league';
 
 export const DEFAULT_BILLING_CONFIG: BillingConfigSettings = {
-  defaultAnnualFeeCents: 25000,
-  defaultPerTournamentFeeCents: 2500,
-  defaultIndividualTournamentFeeCents: 5000,
+  defaultAnnualFeeCents: 120000,
+  defaultPerTournamentFeeCents: 8000,
+  defaultIndividualTournamentFeeCents: 30000,
   currency: 'CAD',
   enforceLicensing: true,
   allowPayAsYouGoInvoicing: true,
